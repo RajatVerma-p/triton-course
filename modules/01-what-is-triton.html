@@ -1,0 +1,276 @@
+<section class="module" id="module-1" style="background: var(--color-bg)">
+  <div class="module-content">
+
+    <!-- ── MODULE HEADER ──────────────────────────────────────── -->
+    <header class="module-header animate-in">
+      <span class="module-number">01</span>
+      <h1 class="module-title">What Is <span class="term" data-definition="A Python-based DSL from OpenAI that compiles GPU kernels automatically. You write Python; Triton produces optimized GPU machine code.">Triton</span>?</h1>
+      <p class="module-subtitle">You write Python. GPUs run machine code. Triton is what bridges that gap.</p>
+    </header>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 1 — Imagine you write a function like this
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Imagine you write a function like this</h2>
+
+      <p>
+        The problem with GPU programming is a familiar one: the hardware is blazing fast, but the gap between your
+        high-level intent and the machine code the GPU actually runs is enormous.
+        <span class="term" data-definition="NVIDIA&apos;s programming model for writing code that runs on GPU. Think of it as the lowest-level instruction set for GPUs — extremely powerful, extremely complex.">CUDA</span>
+        closes that gap by hand — which means you manage every byte of memory,
+        every warp synchronization, every cache hint yourself.
+        Triton&apos;s answer is the
+        <code class="term" data-definition="A Python decorator that marks a function for just-in-time compilation to GPU machine code. Like putting a sticky note on a recipe that says &quot;make this automatically when needed.&quot;">@triton.jit</code>
+        decorator: you mark a function, and the compiler does the rest.
+      </p>
+
+      <p>
+        Think of it like an air traffic controller. CUDA is manually directing every aircraft in the sky — positions,
+        speeds, altitudes, all by hand. Triton is the control tower that handles the routing automatically, but gives
+        you the radio if you want to intervene.
+      </p>
+
+      <p>The key entry-point inside the Triton runtime is the <code>__getitem__</code> pattern — it is what
+        lets you write <code>fn[grid](*args)</code> in Python:</p>
+
+      <!-- Translation block: code left, plain-English right -->
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">__getitem__</span>(<span class="code-property">self</span>, grid) <span class="code-operator">-&gt;</span> T:</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">A JIT function is launched with: fn[grid](*args, **kwargs).</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-keyword">return</span> <span class="code-keyword">lambda</span> *args, **kwargs: <span class="code-property">self</span>.<span class="code-function">run</span>(</span>
+<span class="code-line">        grid=grid, warmup=<span class="code-keyword">False</span>, *args, **kwargs</span>
+<span class="code-line">    )</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">What this means</span>
+          <div class="translation-lines">
+            <p class="tl"><strong>fn[grid]</strong> calls <code>__getitem__</code> with your grid spec, returning a closure.</p>
+            <p class="tl"><strong>(*args, **kwargs)</strong> invokes that closure with your tensor arguments.</p>
+            <p class="tl"><strong>self.run(grid=grid, warmup=False, ...)</strong> dispatches to the
+              <span class="term" data-definition="Just-In-Time compilation: the code is compiled at runtime, not ahead of time. Like a translator who listens first and translates sentence by sentence, rather than translating a book in advance.">JIT</span>
+              engine: cache lookup first, compile if missed, then launch on the GPU.</p>
+          </div>
+        </div>
+      </div>
+
+      <p>
+        The chain is: you write Python &rarr; the <code>@triton.jit</code> decorator wraps your function &rarr;
+        the specializer fires on the first call &rarr; the compiler pipeline produces a GPU binary &rarr; that binary
+        executes on the GPU. Every subsequent call with the same argument types skips straight to execution.
+      </p>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 2 — Why not just write CUDA?
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why not just write <span class="term" data-definition="NVIDIA&apos;s programming model for writing code that runs on GPU. Think of it as the lowest-level instruction set for GPUs — extremely powerful, extremely complex.">CUDA</span>?</h2>
+
+      <p>
+        Three camps exist for writing GPU-accelerated code. Each trades control for convenience differently.
+        Knowing where Triton sits — and why that matters — is a common interview framing question.
+      </p>
+
+      <div class="pattern-cards stagger-children">
+
+        <!-- Card 1: CUDA -->
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-error-light);">⚙️</div>
+          <p class="pattern-title">CUDA</p>
+          <p class="pattern-desc">
+            Full control over memory hierarchy, warp scheduling, and shared-memory layout.
+            Brutally hard to write correctly. You manage every byte — SRAM vs HBM placement,
+            bank conflicts, coalescing — all manually. High ceiling, high cost.
+          </p>
+        </div>
+
+        <!-- Card 2: Triton -->
+        <div class="pattern-card animate-in" style="border-top-color: var(--color-info);">
+          <div class="pattern-icon" style="background: var(--color-info-light);">🐍</div>
+          <p class="pattern-title">Triton</p>
+          <p class="pattern-desc">
+            Sweet spot. Python syntax, but the compiler handles memory tiling, vectorization, and
+            async data movement automatically. You express <em>what</em> to compute in blocks;
+            Triton figures out <em>how</em> to make it fast on the GPU.
+          </p>
+        </div>
+
+        <!-- Card 3: cuBLAS -->
+        <div class="pattern-card animate-in" style="border-top-color: var(--color-success);">
+          <div class="pattern-icon" style="background: var(--color-success-light);">📦</div>
+          <p class="pattern-title">cuBLAS / vendor libs</p>
+          <p class="pattern-desc">
+            Extremely fast for the operations they ship with (GEMM, conv, etc.) — but the
+            library is a black box. No custom ops, no novel fusions. If your model needs
+            something new, cuBLAS cannot help you.
+          </p>
+        </div>
+
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Interview framing tip</span>
+          <p>
+            When asked "why Triton over CUDA?", the answer is never "CUDA is bad." It is:
+            Triton moves the complexity from the programmer to the compiler, which is the right trade-off
+            for AI workloads where kernel shapes change constantly (different batch sizes, sequence lengths,
+            precision modes). cuBLAS cannot adapt; raw CUDA takes too long to tune. Triton is the compiler
+            answer to a compiler-shaped problem.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 3 — The flow when you call fn[grid](*args)
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The flow when you call <code>fn[grid](*args)</code></h2>
+
+      <p>
+        Every time you launch a Triton
+        <span class="term" data-definition="In GPU programming, a kernel is a function that runs in parallel across thousands of GPU threads simultaneously — not the OS kernel. Like distributing the same task to thousands of workers at once.">kernel</span>,
+        five actors are involved. Walk through each step below to see exactly what happens between
+        your Python call and GPU execution.
+      </p>
+
+      <div class="flow-animation" id="flow-launch"
+           data-steps='[
+             {"highlight":"flow-actor-1","label":"You call fn[grid](*args, **kwargs) — Python subscript syntax invokes __getitem__, which returns a closure bound to your grid."},
+             {"highlight":"flow-actor-2","label":"JITFunction.run() checks: do we have a compiled version for this specialization key (dtypes, constexprs, device)?","packet":true,"from":"actor-1","to":"actor-2"},
+             {"highlight":"flow-actor-3","label":"Cache lookup by specialization key — found! Return the cached cubin immediately. No recompile needed.","packet":true,"from":"actor-2","to":"actor-3"},
+             {"highlight":"flow-actor-4","label":"Cache miss: compile the kernel. Python AST -> TTIR -> TTGIR -> LLIR -> PTX -> cubin. This is the full compiler pipeline.","packet":true,"from":"actor-3","to":"actor-4"},
+             {"highlight":"flow-actor-5","label":"Compiled binary dispatched to GPU via CUDA driver. Thousands of threads execute your kernel in parallel.","packet":true,"from":"actor-4","to":"actor-5"}
+           ]'>
+
+        <div class="flow-actors">
+
+          <div class="flow-actor" id="flow-actor-1">
+            <div class="flow-actor-icon" style="color: var(--color-actor-1);">🐍</div>
+            <span>Your Python</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-2">
+            <div class="flow-actor-icon" style="color: var(--color-actor-2);">🔧</div>
+            <span>JITFunction</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-3">
+            <div class="flow-actor-icon" style="color: var(--color-actor-3);">💾</div>
+            <span>Cache</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-4">
+            <div class="flow-actor-icon" style="color: var(--color-actor-4);">⚙️</div>
+            <span>Compiler</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-5">
+            <div class="flow-actor-icon" style="color: var(--color-actor-5);">🔥</div>
+            <span>GPU</span>
+          </div>
+
+        </div>
+
+        <div class="flow-packet"></div>
+
+        <p class="flow-step-label">Click &ldquo;Next Step&rdquo; to begin</p>
+
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress"></span>
+        </div>
+
+      </div>
+
+      <p>
+        The key insight for interviews: steps 1–3 are the <em>hot path</em> (cache hit, &lt; 1&nbsp;&mu;s overhead).
+        Step 4 only runs once per unique specialization — after that, the cost is amortized.
+        The <code>warmup=True</code> flag (used in benchmarks) forces step 4 before any timed measurement.
+      </p>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 4 — Why does this matter for interviews?
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why does this matter for interviews?</h2>
+
+      <div class="callout callout-accent animate-in">
+        <span class="callout-icon">🎯</span>
+        <div class="callout-content">
+          <span class="callout-title">Three reasons interviewers love Triton</span>
+          <p>
+            (1) It tests <strong>compiler intuition</strong> — how does Python become machine code?
+            (2) It tests <strong>GPU memory hierarchy understanding</strong> — why does Triton need block sizes?
+            (3) It tests <strong>systems thinking</strong> — when does JIT caching pay off?
+          </p>
+        </div>
+      </div>
+
+      <p>
+        This course is structured around those three pillars. Each module drills one layer of the stack —
+        from the Python API you type down to the
+        <span class="term" data-definition="CUDA Binary: the actual machine code that executes on the GPU. The final compiled artifact Triton produces.">cubin</span>
+        the GPU executes. By the end you will be able to answer any Triton question by reasoning from first principles,
+        not from memorized answers.
+      </p>
+
+      <div class="step-cards stagger-children animate-in">
+
+        <div class="step-card animate-in">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>The compilation pipeline</strong>
+            <p>
+              <span class="term" data-definition="Triton Tensor IR — the first compiler IR Triton produces from your Python AST. Operations are on tiles (blocks), not scalars.">TTIR</span>
+              &rarr;
+              <span class="term" data-definition="Triton GPU IR — TTIR lowered with GPU-specific information: thread block tiling, shared memory layout, warp-level semantics.">TTGIR</span>
+              &rarr; LLIR &rarr;
+              <span class="term" data-definition="Parallel Thread Execution: NVIDIA&apos;s intermediate assembly language for GPUs. A human-readable step between your code and the actual GPU binary.">PTX</span>
+              &rarr;
+              <span class="term" data-definition="CUDA Binary: the actual machine code that executes on the GPU. The final compiled artifact Triton produces.">cubin</span>.
+              Interviewers ask about this chain to probe whether you understand what the compiler is actually doing
+              at each stage — not just that "it compiles Python."
+            </p>
+          </div>
+        </div>
+
+        <div class="step-card animate-in">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>JIT specialization and caching</strong>
+            <p>
+              Cache keys, specializations, and the <code>warmup</code> flag.
+              A specialization is a compiled binary for one specific combination of argument types, shapes,
+              and constexpr values. Understanding this explains why benchmarks call <code>fn.warmup()</code>
+              and why changing tensor dtype triggers a recompile.
+            </p>
+          </div>
+        </div>
+
+        <div class="step-card animate-in">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>GPU memory hierarchy</strong>
+            <p>
+              Warps, shared memory (SRAM), and HBM. Triton&apos;s block-tiling model is a direct abstraction
+              over this hierarchy — the block size you choose controls how much data fits in SRAM vs spills to
+              slower HBM. This is the single biggest source of performance cliffs in Triton kernels.
+            </p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div><!-- /.module-content -->
+</section>

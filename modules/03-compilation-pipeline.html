@@ -1,0 +1,210 @@
+<section class="module" id="module-3" style="background: var(--color-bg)">
+  <div class="module-content">
+
+    <!-- Module Header -->
+    <header class="module-header animate-in">
+      <span class="module-number">03</span>
+      <h2 class="module-title">The Compilation Pipeline</h2>
+      <p class="module-subtitle">Your Python function takes five transformation steps before it touches the GPU.</p>
+    </header>
+
+    <!-- Screen 1: The five stages -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The five stages &mdash; the most important thing to know for interviews</h3>
+      <p>Think of it like <strong>ore-to-steel smelting</strong>: raw iron ore (your Python) passes through multiple furnaces and refinement stages before it becomes high-grade steel (cubin). Each stage removes impurities and adds structure. There are exactly five stages.</p>
+
+      <div class="step-cards stagger-children">
+        <div class="step-card animate-in">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>TTIR &mdash; Triton IR</strong>
+            <p>Hardware-agnostic IR. Your Python AST is converted to this. Looks like <span class="term" data-definition="Multi-Level Intermediate Representation: a compiler infrastructure from Google/LLVM that Triton is built on. It allows mixing multiple levels of abstraction in one IR &mdash; from high-level ops down to LLVM.">MLIR</span>. Operations like <code>tt.load</code>, <code>tt.store</code>, <code>tt.dot</code> appear here.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>TTGIR &mdash; Triton GPU IR</strong>
+            <p>GPU-specific IR. Layout information is added: how data is blocked across <span class="term" data-definition="A group of 32 GPU threads that execute in lockstep (on NVIDIA GPUs). The warp is the fundamental unit of parallelism. Triton layouts describe how tensor data is distributed across warps.">warps</span>, which ops use shared memory, pipelining annotations.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>LLIR &mdash; LLVM IR</strong>
+            <p>Standard <span class="term" data-definition="A compiler infrastructure toolkit. Triton compiles to LLVM IR so it can use LLVM&apos;s powerful optimizer before generating PTX.">LLVM</span> intermediate representation. Hardware-independent but much lower level. LLVM&apos;s optimizer runs here.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <strong>PTX &mdash; Parallel Thread Execution</strong>
+            <p>NVIDIA&apos;s pseudo-assembly language. Human-readable. Handed to <span class="term" data-definition="The NVIDIA PTX assembler. Takes PTX (human-readable GPU assembly) and produces cubin (actual GPU machine code). Triton calls this as an external tool.">ptxas</span> (NVIDIA&apos;s PTX assembler) for final compilation.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">5</div>
+          <div class="step-body">
+            <strong>cubin &mdash; GPU Binary</strong>
+            <p>The actual GPU binary. <code>.cubin</code> file stored in Triton&apos;s cache. This is what the CUDA driver loads and runs.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 2: What compile() actually does -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What the <code>compile()</code> function actually does</h3>
+      <p>Here is the core loop from <code>python/triton/compiler/compiler.py</code> (lines 290&ndash;327). It is shorter than you expect.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">compiler.py</span>
+<span class="code-line"><span class="code-property">stages</span> <span class="code-operator">=</span> <span class="code-function">dict</span>()</span>
+<span class="code-line"><span class="code-property">backend</span>.<span class="code-function">add_stages</span>(stages, options, src.language)</span>
+<span class="code-line"><span class="code-property">first_stage</span> <span class="code-operator">=</span> <span class="code-function">list</span>(stages.<span class="code-function">keys</span>()).<span class="code-function">index</span>(src.ext)</span>
+<span class="code-line"></span>
+<span class="code-line"><span class="code-keyword">for</span> ext, compile_ir <span class="code-keyword">in</span> <span class="code-function">list</span>(stages.<span class="code-function">items</span>())[first_stage:]:</span>
+<span class="code-line">    next_module <span class="code-operator">=</span> <span class="code-function">compile_ir</span>(module, metadata)</span>
+<span class="code-line">    ir_filename <span class="code-operator">=</span> <span class="code-string">f"{file_name}.{ext}"</span></span>
+<span class="code-line">    metadata_group[ir_filename] <span class="code-operator">=</span> fn_cache_manager.<span class="code-function">put</span>(next_module, ir_filename)</span>
+<span class="code-line">    module <span class="code-operator">=</span> next_module</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>Lines 1&ndash;2:</strong> Ask the backend (NVIDIA/AMD) to fill in the list of compilation stages &mdash; each stage is a function that takes IR and returns transformed IR.</div>
+            <div class="tl"><strong>Line 3:</strong> If the source is already TTGIR (not Python), skip the earlier stages.</div>
+            <div class="tl"><strong>Lines 5&ndash;8:</strong> Loop through each stage: run it, save the output IR to disk, then pass it as input to the next stage.</div>
+            <div class="tl"><strong>The pattern:</strong> This is a pipeline &mdash; each stage&apos;s output is the next stage&apos;s input, like an assembly line.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 3: What TTGIR adds -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What TTGIR adds that TTIR does not have</h3>
+      <p>This is a key interview differentiator. TTIR knows <em>what</em> to compute; TTGIR knows <em>how</em> the GPU will execute it.</p>
+
+      <div class="pattern-cards stagger-children">
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">&#9881;</div>
+          <div class="pattern-title">Layout Annotations</div>
+          <p class="pattern-desc">TTGIR adds <code>#triton_gpu.blocked</code> layout attributes to tensors, describing how data is distributed across <span class="term" data-definition="A group of 32 GPU threads that execute in lockstep (on NVIDIA GPUs). The warp is the fundamental unit of parallelism. Triton layouts describe how tensor data is distributed across warps.">warps</span>. TTIR has no concept of this.</p>
+        </div>
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-info-light);">&#9654;</div>
+          <div class="pattern-title">Pipelining</div>
+          <p class="pattern-desc"><span class="term" data-definition="A compiler technique that overlaps memory loads with computation. While the GPU is computing on one tile, it pre-fetches the next tile. This hides memory latency.">Software pipelining</span> (prefetching data while computing) is inserted at the TTGIR stage. This is the main source of Triton&apos;s performance advantage.</p>
+        </div>
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-success-light);">&#9632;</div>
+          <div class="pattern-title">Shared Memory</div>
+          <p class="pattern-desc">Where to allocate data in GPU <span class="term" data-definition="Static RAM: fast, on-chip memory on the GPU. Called shared memory in CUDA. Much faster than HBM but very limited in size (e.g., 48&ndash;228 KB per streaming multiprocessor).">SRAM</span> vs <span class="term" data-definition="High Bandwidth Memory: the large GPU DRAM (e.g., the 80GB on an A100). Fast bandwidth (2 TB/s) but much slower latency than SRAM.">HBM</span> is decided at TTGIR. The <code>AccelerateMatmul.cpp</code> pass promotes operands to use tensor cores.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 4: Backend abstraction -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The backend abstraction &mdash; why Triton supports AMD and NVIDIA</h3>
+      <p>The key is a single abstract method that every hardware backend must implement. NVIDIA fills in one version; AMD fills in another.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">backends/compiler.py</span>
+<span class="code-line"><span class="code-tag">@abstractmethod</span></span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">add_stages</span>(<span class="code-property">self</span>, stages: <span class="code-function">dict</span>, options: <span class="code-function">object</span>) <span class="code-operator">-></span> <span class="code-keyword">None</span>:</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">Populates `stages` dictionary with entries of the form:</span></span>
+<span class="code-line">    <span class="code-string">ir_name [str] => Function[(src: str, metadata: dict)</span></span>
+<span class="code-line">    <span class="code-string">                            -> str|bytes]</span></span>
+<span class="code-line">    <span class="code-string">Stages will be run sequentially (in insertion order)</span></span>
+<span class="code-line">    <span class="code-string">and can communicate using `metadata`.</span></span>
+<span class="code-line">    <span class="code-string">All stages return str, except the last which</span></span>
+<span class="code-line">    <span class="code-string">returns bytes for execution by the launcher.</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-keyword">raise</span> <span class="code-function">NotImplementedError</span></span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>@abstractmethod:</strong> Every hardware backend MUST implement this method &mdash; it is a contract.</div>
+            <div class="tl"><strong>Populates stages dict:</strong> Fill in a dictionary where each key is a stage name (ttir, ttgir, llir, ptx...) and each value is the function that does that transformation.</div>
+            <div class="tl"><strong>str|bytes:</strong> All intermediate stages return text (the IR as a string). Only the last stage &mdash; producing the binary &mdash; returns bytes.</div>
+            <div class="tl"><strong>raise NotImplementedError:</strong> This base class is a blueprint, not an implementation. NVIDIA and AMD each write their own version.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 5: num_stages + quiz -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Interview question: what happens if you pass <code>num_stages=4</code>?</h3>
+
+      <div class="callout callout-info">
+        <span class="callout-icon">&#128161;</span>
+        <div class="callout-content">
+          <span class="callout-title">Hot interview topic</span>
+          <p><code>num_stages</code> in Triton controls <span class="term" data-definition="A compiler technique that overlaps memory loads with computation. While the GPU is computing on one tile, it pre-fetches the next tile. This hides memory latency.">software pipelining</span> &mdash; how many iterations ahead the prefetcher loads data. More stages means more overlap between compute and memory &mdash; but also more register pressure. Triton&apos;s TTGIR pipeline pass reads this value when inserting the software pipeline.</p>
+        </div>
+      </div>
+
+      <div class="quiz-container" id="quiz-module3">
+
+        <!-- Q1 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="TTIR is the bridge from Python &mdash; it represents your operations but knows nothing about how data is laid out on the GPU. TTGIR is where the GPU-specific magic happens: warp layouts, shared memory decisions, software pipelining."
+             data-explanation-wrong="Syntax has nothing to do with it &mdash; both are MLIR-based IRs. And TTGIR does not compile directly to anything &mdash; it still goes through LLIR and PTX.">
+          <p class="quiz-question">An interviewer asks: what is the difference between TTIR and TTGIR? The best answer is&hellip;</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR uses Python syntax; TTGIR uses C++ syntax
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR is hardware-agnostic; TTGIR adds GPU layout, shared memory, and pipelining annotations
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR compiles to PTX; TTGIR compiles to cubin
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q2 -->
+        <div class="quiz-question-block"
+             data-correct="option-a"
+             data-explanation-right="Setting TRITON_DUMP_IR=1 lets you inspect each stage. The .ttir file shows your ops before GPU layout; .ttgir shows after pipelining; .ptx shows the assembly. This is how performance engineers diagnose why a kernel is slow."
+             data-explanation-wrong="Disk is much slower than memory. The real reason is debuggability &mdash; Triton stores IRs as artifacts so you can audit what the compiler produced.">
+          <p class="quiz-question">Why does Triton need to save each IR stage to disk (not just the final cubin)?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              So engineers can inspect intermediate representations for debugging and performance analysis
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Because disk storage is faster than memory for large programs
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              CUDA requires all intermediate formats before loading a cubin
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div>
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module3')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module3')">Reset</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>

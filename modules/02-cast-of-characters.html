@@ -1,0 +1,259 @@
+<section class="module" id="module-2" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+
+    <!-- ── HEADER ─────────────────────────────────────────────── -->
+    <header class="module-header animate-in">
+      <span class="module-number">02</span>
+      <h2 class="module-title">The Cast of Characters</h2>
+      <p class="module-subtitle">Six components, one mission: turn your Python into blazing GPU code.</p>
+    </header>
+
+    <!-- ── SCREEN 1: The six players ─────────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">The six players</h3>
+      <p class="animate-in">
+        A blockbuster movie needs a director, cinematographer, sound engineer — each an expert in exactly one thing. Triton's architecture is the same: six specialized components, each owning one job in the journey from Python function to GPU binary.
+      </p>
+
+      <div class="icon-rows stagger-children">
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-accent-light);">🎬</div>
+          <div>
+            <strong><code>@triton.jit</code> / JITFunction — The Director</strong>
+            <p>Wraps your Python function and makes it JIT-compilable. When you call the kernel, this is the entry point that decides what to compile and when. Lives in <code>python/triton/runtime/jit.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-info-light);">🔍</div>
+          <div>
+            <strong>DependenciesFinder — The Script Doctor</strong>
+            <p>An <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> visitor that <span class="term" data-definition="A fixed-length fingerprint generated from any data. The same input always produces the same hash; any change produces a completely different hash. Used like a seal of authenticity.">hashes</span> your function source and its global dependencies to detect when recompilation is needed. Lives in <code>python/triton/runtime/jit.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-success-light);">📜</div>
+          <div>
+            <strong>ASTSource — The Screenplay</strong>
+            <p>Holds the function, its signature, and <span class="term" data-definition="Constant Expression: a value that is fixed at compile time, not at runtime. In Triton, constexpr parameters become part of the specialization key — different values produce different compiled kernels.">constexpr</span> constants. This is the input representation passed to the compiler — the structured form of everything the compiler needs to know.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-accent-light);">⚙️</div>
+          <div>
+            <strong><code>compile()</code> — The Director of Photography</strong>
+            <p>Orchestrates the full multi-stage compilation pipeline: AST → TTIR → TTGIR → LLIR → PTX → cubin. The maestro that calls every other component in sequence. Lives in <code>python/triton/compiler/compiler.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-info-light);">🎭</div>
+          <div>
+            <strong>BaseBackend — The Set Designer</strong>
+            <p>Abstract interface that each GPU vendor implements to add hardware-specific compilation stages. NVIDIA and AMD each bring their own set — the rest of the pipeline stays vendor-neutral. Lives in <code>python/triton/backends/compiler.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-success-light);">💾</div>
+          <div>
+            <strong>FileCacheManager — The Film Archive</strong>
+            <p>Stores compiled kernels on disk by <span class="term" data-definition="A cryptographic hash function that produces a 64-character hex fingerprint. Triton uses it to uniquely identify compiled kernels without storing the full source.">SHA-256</span> hash so they don't need recompiling next run. Every <span class="term" data-definition="A compiled version of a kernel optimized for a specific set of argument types, alignments, and constexpr values. One Python function can have dozens of specializations cached separately.">specialization</span> gets its own archive entry. Lives in <code>python/triton/runtime/cache.py</code>.</p>
+          </div>
+        </div>
+
+      </div>
+    </div><!-- /screen 1 -->
+
+    <!-- ── SCREEN 2: DependenciesFinder ───────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">DependenciesFinder — the most underrated class</h3>
+      <p class="animate-in">
+        Most Triton explainers skip straight to the compilation pipeline. But <code>DependenciesFinder</code> is the unsung hero that makes the whole caching system trustworthy. Here's what it actually says about itself:
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">class</span> <span class="code-function">DependenciesFinder</span>(<span class="code-property">ast</span>.<span class="code-function">NodeVisitor</span>):</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">This AST visitor is used to find dependencies of a</span></span>
+<span class="code-line">    <span class="code-string">JITFunction. This can be used to invalidate a</span></span>
+<span class="code-line">    <span class="code-string">JITFunction's hash when its source code -- or that of</span></span>
+<span class="code-line">    <span class="code-string">its dependencies -- changes.</span></span>
+<span class="code-line">    </span>
+<span class="code-line">    <span class="code-string">This visitor also keeps track of the global variables</span></span>
+<span class="code-line">    <span class="code-string">touched by the JITFunction. When we launch the kernel,</span></span>
+<span class="code-line">    <span class="code-string">we check that these have the same values as they did</span></span>
+<span class="code-line">    <span class="code-string">when we ran this visitor. If not, we raise an error</span></span>
+<span class="code-line">    <span class="code-string">(or otherwise we could recompile).</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>Line 1:</strong> A class that walks through your kernel's source code like a detective reading a script — visiting every node of the <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> in turn.</div>
+            <div class="tl"><strong>Docstring ¶1:</strong> Its job: build a unique fingerprint (<span class="term" data-definition="A fixed-length fingerprint generated from any data. The same input always produces the same hash; any change produces a completely different hash. Used like a seal of authenticity.">hash</span>) of the kernel. If ANY dependency changes — even a helper function the kernel calls — the fingerprint changes and triggers recompilation.</div>
+            <div class="tl"><strong>Docstring ¶2:</strong> It also remembers what global variables the kernel uses. If you change a global constant between runs, it catches that and raises an error — because your compiled binary was built assuming the old value.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Why this matters for interviews</span>
+          <p>When an interviewer asks "how does Triton know when to recompile?", the full answer involves <em>both</em> the argument-level specialization key (types, alignments, <span class="term" data-definition="Constant Expression: a value that is fixed at compile time, not at runtime. In Triton, constexpr parameters become part of the specialization key — different values produce different compiled kernels.">constexpr</span> values) <em>and</em> the source-level hash from DependenciesFinder. Most candidates only know the first half.</p>
+        </div>
+      </div>
+    </div><!-- /screen 2 -->
+
+    <!-- ── SCREEN 3: Group chat ────────────────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">How components talk — the group chat</h3>
+      <p class="animate-in">
+        What actually happens the first time you call a Triton kernel? Here's the internal conversation, message by message.
+      </p>
+
+      <div class="chat-window animate-in" id="chat-module2">
+
+        <div class="chat-messages">
+
+          <div class="chat-message" data-sender="user-code" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-1)">Y</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-1)">You</span>
+              <p>Hey JITFunction — run my matrix_multiply kernel with grid=(128,).</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Got it. First, let me compute the <span class="term" data-definition="A compiled version of a kernel optimized for a specific set of argument types, alignments, and constexpr values. One Python function can have dozens of specializations cached separately.">specialization</span> key from the argument types and values.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Checking cache... cache miss. Never compiled this specialization before.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="deps" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-3)">D</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-3)">DepsFinder</span>
+              <p>I already hashed the source. Fingerprint: <code>sha256('...xyz...')</code>. No globals changed.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="compiler" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-4)">C</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-4)">Compiler</span>
+              <p>Running the pipeline: <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> → TTIR → TTGIR → LLIR → PTX → cubin. Done in 2.3s.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="cache" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-5)">A</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-5)">Cache</span>
+              <p>Stored the cubin at <code>~/.triton/cache/<span class="term" data-definition="A cryptographic hash function that produces a 64-character hex fingerprint. Triton uses it to uniquely identify compiled kernels without storing the full source.">sha256hash</span>/matrix_multiply.cubin</code>.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="gpu" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-1)">G</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-1)">GPU</span>
+              <p>Executing! 128 thread blocks launched. Done.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Result returned. Next call will skip straight to GPU — cache hit guaranteed.</p>
+            </div>
+          </div>
+
+        </div><!-- /chat-messages -->
+
+        <div class="chat-typing" style="display:none">
+          <div class="chat-avatar" id="chat-module2-typing-avatar" style="background: var(--color-actor-2)">J</div>
+          <div class="chat-typing-dots">
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+          </div>
+        </div>
+
+        <div class="chat-controls">
+          <button class="btn btn-primary chat-next-btn">Next message</button>
+          <button class="btn chat-all-btn">Show all</button>
+          <button class="btn chat-reset-btn">Reset</button>
+          <span class="chat-progress">0 / 8 messages</span>
+        </div>
+
+      </div><!-- /chat-window -->
+    </div><!-- /screen 3 -->
+
+    <!-- ── SCREEN 4: Drag-and-drop matching ───────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">Drag to match: components and their jobs</h3>
+      <p class="animate-in">
+        You've met all six players. Now prove it. Drag each component chip to the description that fits it.
+      </p>
+
+      <div class="dnd-container animate-in" id="dnd-module2">
+
+        <div class="dnd-chips">
+          <div class="dnd-chip" draggable="true" data-answer="DependenciesFinder">DependenciesFinder</div>
+          <div class="dnd-chip" draggable="true" data-answer="ASTSource">ASTSource</div>
+          <div class="dnd-chip" draggable="true" data-answer="BaseBackend">BaseBackend</div>
+          <div class="dnd-chip" draggable="true" data-answer="FileCacheManager">FileCacheManager</div>
+        </div>
+
+        <div class="dnd-zones">
+
+          <div class="dnd-zone" data-correct="DependenciesFinder">
+            <div class="dnd-zone-label">Detects when recompilation is needed by fingerprinting source code</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="ASTSource">
+            <div class="dnd-zone-label">The input representation: holds function, signature, and constants</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="BaseBackend">
+            <div class="dnd-zone-label">Vendor-specific interface — NVIDIA and AMD each implement their own</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="FileCacheManager">
+            <div class="dnd-zone-label">Stores compiled kernels on disk so you don't recompile every run</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+        </div><!-- /dnd-zones -->
+
+        <div style="margin-top: var(--space-6); display: flex; gap: var(--space-3);">
+          <button class="btn btn-primary" onclick="checkDnD('dnd-module2')">Check answers</button>
+          <button class="btn" onclick="resetDnD('dnd-module2')">Reset</button>
+        </div>
+
+      </div><!-- /dnd-container -->
+    </div><!-- /screen 4 -->
+
+  </div><!-- /module-content -->
+</section>

@@ -1,0 +1,1464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How Triton Works — An Interactive Course</title>
+
+  <!-- Google Fonts: Bricolage Grotesque · DM Sans · JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400;1,9..40,500&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+
+  <style>
+    :root {
+      --color-accent:       #2A7B9B;
+      --color-accent-hover: #1F6280;
+      --color-accent-light: #E4F2F7;
+      --color-accent-muted: #5A9DB8;
+    }
+  </style>
+
+  <script src="main.js" defer></script>
+</head>
+<body>
+
+  <nav class="nav" id="nav">
+    <div class="progress-bar" id="progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+    <div class="nav-inner">
+      <span class="nav-title">How Triton Works</span>
+      <div class="nav-dots" id="nav-dots" role="tablist">
+        <button class="nav-dot" data-target="module-1" data-tooltip="What Is Triton?" role="tab" aria-label="Module 1: What Is Triton?"></button>
+        <button class="nav-dot" data-target="module-2" data-tooltip="The Cast of Characters" role="tab" aria-label="Module 2: The Cast of Characters"></button>
+        <button class="nav-dot" data-target="module-3" data-tooltip="The Compilation Pipeline" role="tab" aria-label="Module 3: The Compilation Pipeline"></button>
+        <button class="nav-dot" data-target="module-4" data-tooltip="JIT Caching &amp; Specialization" role="tab" aria-label="Module 4: JIT Caching and Specialization"></button>
+        <button class="nav-dot" data-target="module-5" data-tooltip="Interview Question Gauntlet" role="tab" aria-label="Module 5: Interview Question Gauntlet"></button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="main">
+    <!-- modules/*.html content is assembled here by build.sh -->
+<section class="module" id="module-1" style="background: var(--color-bg)">
+  <div class="module-content">
+
+    <!-- ── MODULE HEADER ──────────────────────────────────────── -->
+    <header class="module-header animate-in">
+      <span class="module-number">01</span>
+      <h1 class="module-title">What Is <span class="term" data-definition="A Python-based DSL from OpenAI that compiles GPU kernels automatically. You write Python; Triton produces optimized GPU machine code.">Triton</span>?</h1>
+      <p class="module-subtitle">You write Python. GPUs run machine code. Triton is what bridges that gap.</p>
+    </header>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 1 — Imagine you write a function like this
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Imagine you write a function like this</h2>
+
+      <p>
+        The problem with GPU programming is a familiar one: the hardware is blazing fast, but the gap between your
+        high-level intent and the machine code the GPU actually runs is enormous.
+        <span class="term" data-definition="NVIDIA&apos;s programming model for writing code that runs on GPU. Think of it as the lowest-level instruction set for GPUs — extremely powerful, extremely complex.">CUDA</span>
+        closes that gap by hand — which means you manage every byte of memory,
+        every warp synchronization, every cache hint yourself.
+        Triton&apos;s answer is the
+        <code class="term" data-definition="A Python decorator that marks a function for just-in-time compilation to GPU machine code. Like putting a sticky note on a recipe that says &quot;make this automatically when needed.&quot;">@triton.jit</code>
+        decorator: you mark a function, and the compiler does the rest.
+      </p>
+
+      <p>
+        Think of it like an air traffic controller. CUDA is manually directing every aircraft in the sky — positions,
+        speeds, altitudes, all by hand. Triton is the control tower that handles the routing automatically, but gives
+        you the radio if you want to intervene.
+      </p>
+
+      <p>The key entry-point inside the Triton runtime is the <code>__getitem__</code> pattern — it is what
+        lets you write <code>fn[grid](*args)</code> in Python:</p>
+
+      <!-- Translation block: code left, plain-English right -->
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">__getitem__</span>(<span class="code-property">self</span>, grid) <span class="code-operator">-&gt;</span> T:</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">A JIT function is launched with: fn[grid](*args, **kwargs).</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-keyword">return</span> <span class="code-keyword">lambda</span> *args, **kwargs: <span class="code-property">self</span>.<span class="code-function">run</span>(</span>
+<span class="code-line">        grid=grid, warmup=<span class="code-keyword">False</span>, *args, **kwargs</span>
+<span class="code-line">    )</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">What this means</span>
+          <div class="translation-lines">
+            <p class="tl"><strong>fn[grid]</strong> calls <code>__getitem__</code> with your grid spec, returning a closure.</p>
+            <p class="tl"><strong>(*args, **kwargs)</strong> invokes that closure with your tensor arguments.</p>
+            <p class="tl"><strong>self.run(grid=grid, warmup=False, ...)</strong> dispatches to the
+              <span class="term" data-definition="Just-In-Time compilation: the code is compiled at runtime, not ahead of time. Like a translator who listens first and translates sentence by sentence, rather than translating a book in advance.">JIT</span>
+              engine: cache lookup first, compile if missed, then launch on the GPU.</p>
+          </div>
+        </div>
+      </div>
+
+      <p>
+        The chain is: you write Python &rarr; the <code>@triton.jit</code> decorator wraps your function &rarr;
+        the specializer fires on the first call &rarr; the compiler pipeline produces a GPU binary &rarr; that binary
+        executes on the GPU. Every subsequent call with the same argument types skips straight to execution.
+      </p>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 2 — Why not just write CUDA?
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why not just write <span class="term" data-definition="NVIDIA&apos;s programming model for writing code that runs on GPU. Think of it as the lowest-level instruction set for GPUs — extremely powerful, extremely complex.">CUDA</span>?</h2>
+
+      <p>
+        Three camps exist for writing GPU-accelerated code. Each trades control for convenience differently.
+        Knowing where Triton sits — and why that matters — is a common interview framing question.
+      </p>
+
+      <div class="pattern-cards stagger-children">
+
+        <!-- Card 1: CUDA -->
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-error-light);">⚙️</div>
+          <p class="pattern-title">CUDA</p>
+          <p class="pattern-desc">
+            Full control over memory hierarchy, warp scheduling, and shared-memory layout.
+            Brutally hard to write correctly. You manage every byte — SRAM vs HBM placement,
+            bank conflicts, coalescing — all manually. High ceiling, high cost.
+          </p>
+        </div>
+
+        <!-- Card 2: Triton -->
+        <div class="pattern-card animate-in" style="border-top-color: var(--color-info);">
+          <div class="pattern-icon" style="background: var(--color-info-light);">🐍</div>
+          <p class="pattern-title">Triton</p>
+          <p class="pattern-desc">
+            Sweet spot. Python syntax, but the compiler handles memory tiling, vectorization, and
+            async data movement automatically. You express <em>what</em> to compute in blocks;
+            Triton figures out <em>how</em> to make it fast on the GPU.
+          </p>
+        </div>
+
+        <!-- Card 3: cuBLAS -->
+        <div class="pattern-card animate-in" style="border-top-color: var(--color-success);">
+          <div class="pattern-icon" style="background: var(--color-success-light);">📦</div>
+          <p class="pattern-title">cuBLAS / vendor libs</p>
+          <p class="pattern-desc">
+            Extremely fast for the operations they ship with (GEMM, conv, etc.) — but the
+            library is a black box. No custom ops, no novel fusions. If your model needs
+            something new, cuBLAS cannot help you.
+          </p>
+        </div>
+
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Interview framing tip</span>
+          <p>
+            When asked "why Triton over CUDA?", the answer is never "CUDA is bad." It is:
+            Triton moves the complexity from the programmer to the compiler, which is the right trade-off
+            for AI workloads where kernel shapes change constantly (different batch sizes, sequence lengths,
+            precision modes). cuBLAS cannot adapt; raw CUDA takes too long to tune. Triton is the compiler
+            answer to a compiler-shaped problem.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 3 — The flow when you call fn[grid](*args)
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The flow when you call <code>fn[grid](*args)</code></h2>
+
+      <p>
+        Every time you launch a Triton
+        <span class="term" data-definition="In GPU programming, a kernel is a function that runs in parallel across thousands of GPU threads simultaneously — not the OS kernel. Like distributing the same task to thousands of workers at once.">kernel</span>,
+        five actors are involved. Walk through each step below to see exactly what happens between
+        your Python call and GPU execution.
+      </p>
+
+      <div class="flow-animation" id="flow-launch"
+           data-steps='[
+             {"highlight":"flow-actor-1","label":"You call fn[grid](*args, **kwargs) — Python subscript syntax invokes __getitem__, which returns a closure bound to your grid."},
+             {"highlight":"flow-actor-2","label":"JITFunction.run() checks: do we have a compiled version for this specialization key (dtypes, constexprs, device)?","packet":true,"from":"actor-1","to":"actor-2"},
+             {"highlight":"flow-actor-3","label":"Cache lookup by specialization key — found! Return the cached cubin immediately. No recompile needed.","packet":true,"from":"actor-2","to":"actor-3"},
+             {"highlight":"flow-actor-4","label":"Cache miss: compile the kernel. Python AST -> TTIR -> TTGIR -> LLIR -> PTX -> cubin. This is the full compiler pipeline.","packet":true,"from":"actor-3","to":"actor-4"},
+             {"highlight":"flow-actor-5","label":"Compiled binary dispatched to GPU via CUDA driver. Thousands of threads execute your kernel in parallel.","packet":true,"from":"actor-4","to":"actor-5"}
+           ]'>
+
+        <div class="flow-actors">
+
+          <div class="flow-actor" id="flow-actor-1">
+            <div class="flow-actor-icon" style="color: var(--color-actor-1);">🐍</div>
+            <span>Your Python</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-2">
+            <div class="flow-actor-icon" style="color: var(--color-actor-2);">🔧</div>
+            <span>JITFunction</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-3">
+            <div class="flow-actor-icon" style="color: var(--color-actor-3);">💾</div>
+            <span>Cache</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-4">
+            <div class="flow-actor-icon" style="color: var(--color-actor-4);">⚙️</div>
+            <span>Compiler</span>
+          </div>
+
+          <div class="flow-actor" id="flow-actor-5">
+            <div class="flow-actor-icon" style="color: var(--color-actor-5);">🔥</div>
+            <span>GPU</span>
+          </div>
+
+        </div>
+
+        <div class="flow-packet"></div>
+
+        <p class="flow-step-label">Click &ldquo;Next Step&rdquo; to begin</p>
+
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress"></span>
+        </div>
+
+      </div>
+
+      <p>
+        The key insight for interviews: steps 1–3 are the <em>hot path</em> (cache hit, &lt; 1&nbsp;&mu;s overhead).
+        Step 4 only runs once per unique specialization — after that, the cost is amortized.
+        The <code>warmup=True</code> flag (used in benchmarks) forces step 4 before any timed measurement.
+      </p>
+    </div>
+
+    <!-- ══════════════════════════════════════════════════════════
+         SCREEN 4 — Why does this matter for interviews?
+         ══════════════════════════════════════════════════════════ -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why does this matter for interviews?</h2>
+
+      <div class="callout callout-accent animate-in">
+        <span class="callout-icon">🎯</span>
+        <div class="callout-content">
+          <span class="callout-title">Three reasons interviewers love Triton</span>
+          <p>
+            (1) It tests <strong>compiler intuition</strong> — how does Python become machine code?
+            (2) It tests <strong>GPU memory hierarchy understanding</strong> — why does Triton need block sizes?
+            (3) It tests <strong>systems thinking</strong> — when does JIT caching pay off?
+          </p>
+        </div>
+      </div>
+
+      <p>
+        This course is structured around those three pillars. Each module drills one layer of the stack —
+        from the Python API you type down to the
+        <span class="term" data-definition="CUDA Binary: the actual machine code that executes on the GPU. The final compiled artifact Triton produces.">cubin</span>
+        the GPU executes. By the end you will be able to answer any Triton question by reasoning from first principles,
+        not from memorized answers.
+      </p>
+
+      <div class="step-cards stagger-children animate-in">
+
+        <div class="step-card animate-in">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>The compilation pipeline</strong>
+            <p>
+              <span class="term" data-definition="Triton Tensor IR — the first compiler IR Triton produces from your Python AST. Operations are on tiles (blocks), not scalars.">TTIR</span>
+              &rarr;
+              <span class="term" data-definition="Triton GPU IR — TTIR lowered with GPU-specific information: thread block tiling, shared memory layout, warp-level semantics.">TTGIR</span>
+              &rarr; LLIR &rarr;
+              <span class="term" data-definition="Parallel Thread Execution: NVIDIA&apos;s intermediate assembly language for GPUs. A human-readable step between your code and the actual GPU binary.">PTX</span>
+              &rarr;
+              <span class="term" data-definition="CUDA Binary: the actual machine code that executes on the GPU. The final compiled artifact Triton produces.">cubin</span>.
+              Interviewers ask about this chain to probe whether you understand what the compiler is actually doing
+              at each stage — not just that "it compiles Python."
+            </p>
+          </div>
+        </div>
+
+        <div class="step-card animate-in">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>JIT specialization and caching</strong>
+            <p>
+              Cache keys, specializations, and the <code>warmup</code> flag.
+              A specialization is a compiled binary for one specific combination of argument types, shapes,
+              and constexpr values. Understanding this explains why benchmarks call <code>fn.warmup()</code>
+              and why changing tensor dtype triggers a recompile.
+            </p>
+          </div>
+        </div>
+
+        <div class="step-card animate-in">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>GPU memory hierarchy</strong>
+            <p>
+              Warps, shared memory (SRAM), and HBM. Triton&apos;s block-tiling model is a direct abstraction
+              over this hierarchy — the block size you choose controls how much data fits in SRAM vs spills to
+              slower HBM. This is the single biggest source of performance cliffs in Triton kernels.
+            </p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div><!-- /.module-content -->
+</section>
+<section class="module" id="module-2" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+
+    <!-- ── HEADER ─────────────────────────────────────────────── -->
+    <header class="module-header animate-in">
+      <span class="module-number">02</span>
+      <h2 class="module-title">The Cast of Characters</h2>
+      <p class="module-subtitle">Six components, one mission: turn your Python into blazing GPU code.</p>
+    </header>
+
+    <!-- ── SCREEN 1: The six players ─────────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">The six players</h3>
+      <p class="animate-in">
+        A blockbuster movie needs a director, cinematographer, sound engineer — each an expert in exactly one thing. Triton's architecture is the same: six specialized components, each owning one job in the journey from Python function to GPU binary.
+      </p>
+
+      <div class="icon-rows stagger-children">
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-accent-light);">🎬</div>
+          <div>
+            <strong><code>@triton.jit</code> / JITFunction — The Director</strong>
+            <p>Wraps your Python function and makes it JIT-compilable. When you call the kernel, this is the entry point that decides what to compile and when. Lives in <code>python/triton/runtime/jit.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-info-light);">🔍</div>
+          <div>
+            <strong>DependenciesFinder — The Script Doctor</strong>
+            <p>An <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> visitor that <span class="term" data-definition="A fixed-length fingerprint generated from any data. The same input always produces the same hash; any change produces a completely different hash. Used like a seal of authenticity.">hashes</span> your function source and its global dependencies to detect when recompilation is needed. Lives in <code>python/triton/runtime/jit.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-success-light);">📜</div>
+          <div>
+            <strong>ASTSource — The Screenplay</strong>
+            <p>Holds the function, its signature, and <span class="term" data-definition="Constant Expression: a value that is fixed at compile time, not at runtime. In Triton, constexpr parameters become part of the specialization key — different values produce different compiled kernels.">constexpr</span> constants. This is the input representation passed to the compiler — the structured form of everything the compiler needs to know.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-accent-light);">⚙️</div>
+          <div>
+            <strong><code>compile()</code> — The Director of Photography</strong>
+            <p>Orchestrates the full multi-stage compilation pipeline: AST → TTIR → TTGIR → LLIR → PTX → cubin. The maestro that calls every other component in sequence. Lives in <code>python/triton/compiler/compiler.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-info-light);">🎭</div>
+          <div>
+            <strong>BaseBackend — The Set Designer</strong>
+            <p>Abstract interface that each GPU vendor implements to add hardware-specific compilation stages. NVIDIA and AMD each bring their own set — the rest of the pipeline stays vendor-neutral. Lives in <code>python/triton/backends/compiler.py</code>.</p>
+          </div>
+        </div>
+
+        <div class="icon-row animate-in">
+          <div class="icon-circle" style="background: var(--color-success-light);">💾</div>
+          <div>
+            <strong>FileCacheManager — The Film Archive</strong>
+            <p>Stores compiled kernels on disk by <span class="term" data-definition="A cryptographic hash function that produces a 64-character hex fingerprint. Triton uses it to uniquely identify compiled kernels without storing the full source.">SHA-256</span> hash so they don't need recompiling next run. Every <span class="term" data-definition="A compiled version of a kernel optimized for a specific set of argument types, alignments, and constexpr values. One Python function can have dozens of specializations cached separately.">specialization</span> gets its own archive entry. Lives in <code>python/triton/runtime/cache.py</code>.</p>
+          </div>
+        </div>
+
+      </div>
+    </div><!-- /screen 1 -->
+
+    <!-- ── SCREEN 2: DependenciesFinder ───────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">DependenciesFinder — the most underrated class</h3>
+      <p class="animate-in">
+        Most Triton explainers skip straight to the compilation pipeline. But <code>DependenciesFinder</code> is the unsung hero that makes the whole caching system trustworthy. Here's what it actually says about itself:
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">class</span> <span class="code-function">DependenciesFinder</span>(<span class="code-property">ast</span>.<span class="code-function">NodeVisitor</span>):</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">This AST visitor is used to find dependencies of a</span></span>
+<span class="code-line">    <span class="code-string">JITFunction. This can be used to invalidate a</span></span>
+<span class="code-line">    <span class="code-string">JITFunction's hash when its source code -- or that of</span></span>
+<span class="code-line">    <span class="code-string">its dependencies -- changes.</span></span>
+<span class="code-line">    </span>
+<span class="code-line">    <span class="code-string">This visitor also keeps track of the global variables</span></span>
+<span class="code-line">    <span class="code-string">touched by the JITFunction. When we launch the kernel,</span></span>
+<span class="code-line">    <span class="code-string">we check that these have the same values as they did</span></span>
+<span class="code-line">    <span class="code-string">when we ran this visitor. If not, we raise an error</span></span>
+<span class="code-line">    <span class="code-string">(or otherwise we could recompile).</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>Line 1:</strong> A class that walks through your kernel's source code like a detective reading a script — visiting every node of the <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> in turn.</div>
+            <div class="tl"><strong>Docstring ¶1:</strong> Its job: build a unique fingerprint (<span class="term" data-definition="A fixed-length fingerprint generated from any data. The same input always produces the same hash; any change produces a completely different hash. Used like a seal of authenticity.">hash</span>) of the kernel. If ANY dependency changes — even a helper function the kernel calls — the fingerprint changes and triggers recompilation.</div>
+            <div class="tl"><strong>Docstring ¶2:</strong> It also remembers what global variables the kernel uses. If you change a global constant between runs, it catches that and raises an error — because your compiled binary was built assuming the old value.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Why this matters for interviews</span>
+          <p>When an interviewer asks "how does Triton know when to recompile?", the full answer involves <em>both</em> the argument-level specialization key (types, alignments, <span class="term" data-definition="Constant Expression: a value that is fixed at compile time, not at runtime. In Triton, constexpr parameters become part of the specialization key — different values produce different compiled kernels.">constexpr</span> values) <em>and</em> the source-level hash from DependenciesFinder. Most candidates only know the first half.</p>
+        </div>
+      </div>
+    </div><!-- /screen 2 -->
+
+    <!-- ── SCREEN 3: Group chat ────────────────────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">How components talk — the group chat</h3>
+      <p class="animate-in">
+        What actually happens the first time you call a Triton kernel? Here's the internal conversation, message by message.
+      </p>
+
+      <div class="chat-window animate-in" id="chat-module2">
+
+        <div class="chat-messages">
+
+          <div class="chat-message" data-sender="user-code" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-1)">Y</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-1)">You</span>
+              <p>Hey JITFunction — run my matrix_multiply kernel with grid=(128,).</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Got it. First, let me compute the <span class="term" data-definition="A compiled version of a kernel optimized for a specific set of argument types, alignments, and constexpr values. One Python function can have dozens of specializations cached separately.">specialization</span> key from the argument types and values.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Checking cache... cache miss. Never compiled this specialization before.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="deps" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-3)">D</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-3)">DepsFinder</span>
+              <p>I already hashed the source. Fingerprint: <code>sha256('...xyz...')</code>. No globals changed.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="compiler" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-4)">C</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-4)">Compiler</span>
+              <p>Running the pipeline: <span class="term" data-definition="Abstract Syntax Tree: a tree-like representation of code structure. Like a grammar diagram of a sentence — it captures the structure, not just the raw text.">AST</span> → TTIR → TTGIR → LLIR → PTX → cubin. Done in 2.3s.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="cache" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-5)">A</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-5)">Cache</span>
+              <p>Stored the cubin at <code>~/.triton/cache/<span class="term" data-definition="A cryptographic hash function that produces a 64-character hex fingerprint. Triton uses it to uniquely identify compiled kernels without storing the full source.">sha256hash</span>/matrix_multiply.cubin</code>.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="gpu" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-1)">G</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-1)">GPU</span>
+              <p>Executing! 128 thread blocks launched. Done.</p>
+            </div>
+          </div>
+
+          <div class="chat-message" data-sender="jit" style="display:none">
+            <div class="chat-avatar" style="background: var(--color-actor-2)">J</div>
+            <div class="chat-bubble">
+              <span class="chat-sender" style="color: var(--color-actor-2)">JITFunction</span>
+              <p>Result returned. Next call will skip straight to GPU — cache hit guaranteed.</p>
+            </div>
+          </div>
+
+        </div><!-- /chat-messages -->
+
+        <div class="chat-typing" style="display:none">
+          <div class="chat-avatar" id="chat-module2-typing-avatar" style="background: var(--color-actor-2)">J</div>
+          <div class="chat-typing-dots">
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+            <div class="typing-dot"></div>
+          </div>
+        </div>
+
+        <div class="chat-controls">
+          <button class="btn btn-primary chat-next-btn">Next message</button>
+          <button class="btn chat-all-btn">Show all</button>
+          <button class="btn chat-reset-btn">Reset</button>
+          <span class="chat-progress">0 / 8 messages</span>
+        </div>
+
+      </div><!-- /chat-window -->
+    </div><!-- /screen 3 -->
+
+    <!-- ── SCREEN 4: Drag-and-drop matching ───────────────────── -->
+    <div class="screen">
+      <h3 class="screen-heading animate-in">Drag to match: components and their jobs</h3>
+      <p class="animate-in">
+        You've met all six players. Now prove it. Drag each component chip to the description that fits it.
+      </p>
+
+      <div class="dnd-container animate-in" id="dnd-module2">
+
+        <div class="dnd-chips">
+          <div class="dnd-chip" draggable="true" data-answer="DependenciesFinder">DependenciesFinder</div>
+          <div class="dnd-chip" draggable="true" data-answer="ASTSource">ASTSource</div>
+          <div class="dnd-chip" draggable="true" data-answer="BaseBackend">BaseBackend</div>
+          <div class="dnd-chip" draggable="true" data-answer="FileCacheManager">FileCacheManager</div>
+        </div>
+
+        <div class="dnd-zones">
+
+          <div class="dnd-zone" data-correct="DependenciesFinder">
+            <div class="dnd-zone-label">Detects when recompilation is needed by fingerprinting source code</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="ASTSource">
+            <div class="dnd-zone-label">The input representation: holds function, signature, and constants</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="BaseBackend">
+            <div class="dnd-zone-label">Vendor-specific interface — NVIDIA and AMD each implement their own</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+          <div class="dnd-zone" data-correct="FileCacheManager">
+            <div class="dnd-zone-label">Stores compiled kernels on disk so you don't recompile every run</div>
+            <div class="dnd-zone-target">Drop here</div>
+          </div>
+
+        </div><!-- /dnd-zones -->
+
+        <div style="margin-top: var(--space-6); display: flex; gap: var(--space-3);">
+          <button class="btn btn-primary" onclick="checkDnD('dnd-module2')">Check answers</button>
+          <button class="btn" onclick="resetDnD('dnd-module2')">Reset</button>
+        </div>
+
+      </div><!-- /dnd-container -->
+    </div><!-- /screen 4 -->
+
+  </div><!-- /module-content -->
+</section>
+<section class="module" id="module-3" style="background: var(--color-bg)">
+  <div class="module-content">
+
+    <!-- Module Header -->
+    <header class="module-header animate-in">
+      <span class="module-number">03</span>
+      <h2 class="module-title">The Compilation Pipeline</h2>
+      <p class="module-subtitle">Your Python function takes five transformation steps before it touches the GPU.</p>
+    </header>
+
+    <!-- Screen 1: The five stages -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The five stages &mdash; the most important thing to know for interviews</h3>
+      <p>Think of it like <strong>ore-to-steel smelting</strong>: raw iron ore (your Python) passes through multiple furnaces and refinement stages before it becomes high-grade steel (cubin). Each stage removes impurities and adds structure. There are exactly five stages.</p>
+
+      <div class="step-cards stagger-children">
+        <div class="step-card animate-in">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>TTIR &mdash; Triton IR</strong>
+            <p>Hardware-agnostic IR. Your Python AST is converted to this. Looks like <span class="term" data-definition="Multi-Level Intermediate Representation: a compiler infrastructure from Google/LLVM that Triton is built on. It allows mixing multiple levels of abstraction in one IR &mdash; from high-level ops down to LLVM.">MLIR</span>. Operations like <code>tt.load</code>, <code>tt.store</code>, <code>tt.dot</code> appear here.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>TTGIR &mdash; Triton GPU IR</strong>
+            <p>GPU-specific IR. Layout information is added: how data is blocked across <span class="term" data-definition="A group of 32 GPU threads that execute in lockstep (on NVIDIA GPUs). The warp is the fundamental unit of parallelism. Triton layouts describe how tensor data is distributed across warps.">warps</span>, which ops use shared memory, pipelining annotations.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>LLIR &mdash; LLVM IR</strong>
+            <p>Standard <span class="term" data-definition="A compiler infrastructure toolkit. Triton compiles to LLVM IR so it can use LLVM&apos;s powerful optimizer before generating PTX.">LLVM</span> intermediate representation. Hardware-independent but much lower level. LLVM&apos;s optimizer runs here.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <strong>PTX &mdash; Parallel Thread Execution</strong>
+            <p>NVIDIA&apos;s pseudo-assembly language. Human-readable. Handed to <span class="term" data-definition="The NVIDIA PTX assembler. Takes PTX (human-readable GPU assembly) and produces cubin (actual GPU machine code). Triton calls this as an external tool.">ptxas</span> (NVIDIA&apos;s PTX assembler) for final compilation.</p>
+          </div>
+        </div>
+        <div class="step-card animate-in">
+          <div class="step-num">5</div>
+          <div class="step-body">
+            <strong>cubin &mdash; GPU Binary</strong>
+            <p>The actual GPU binary. <code>.cubin</code> file stored in Triton&apos;s cache. This is what the CUDA driver loads and runs.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 2: What compile() actually does -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What the <code>compile()</code> function actually does</h3>
+      <p>Here is the core loop from <code>python/triton/compiler/compiler.py</code> (lines 290&ndash;327). It is shorter than you expect.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">compiler.py</span>
+<span class="code-line"><span class="code-property">stages</span> <span class="code-operator">=</span> <span class="code-function">dict</span>()</span>
+<span class="code-line"><span class="code-property">backend</span>.<span class="code-function">add_stages</span>(stages, options, src.language)</span>
+<span class="code-line"><span class="code-property">first_stage</span> <span class="code-operator">=</span> <span class="code-function">list</span>(stages.<span class="code-function">keys</span>()).<span class="code-function">index</span>(src.ext)</span>
+<span class="code-line"></span>
+<span class="code-line"><span class="code-keyword">for</span> ext, compile_ir <span class="code-keyword">in</span> <span class="code-function">list</span>(stages.<span class="code-function">items</span>())[first_stage:]:</span>
+<span class="code-line">    next_module <span class="code-operator">=</span> <span class="code-function">compile_ir</span>(module, metadata)</span>
+<span class="code-line">    ir_filename <span class="code-operator">=</span> <span class="code-string">f"{file_name}.{ext}"</span></span>
+<span class="code-line">    metadata_group[ir_filename] <span class="code-operator">=</span> fn_cache_manager.<span class="code-function">put</span>(next_module, ir_filename)</span>
+<span class="code-line">    module <span class="code-operator">=</span> next_module</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>Lines 1&ndash;2:</strong> Ask the backend (NVIDIA/AMD) to fill in the list of compilation stages &mdash; each stage is a function that takes IR and returns transformed IR.</div>
+            <div class="tl"><strong>Line 3:</strong> If the source is already TTGIR (not Python), skip the earlier stages.</div>
+            <div class="tl"><strong>Lines 5&ndash;8:</strong> Loop through each stage: run it, save the output IR to disk, then pass it as input to the next stage.</div>
+            <div class="tl"><strong>The pattern:</strong> This is a pipeline &mdash; each stage&apos;s output is the next stage&apos;s input, like an assembly line.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 3: What TTGIR adds -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What TTGIR adds that TTIR does not have</h3>
+      <p>This is a key interview differentiator. TTIR knows <em>what</em> to compute; TTGIR knows <em>how</em> the GPU will execute it.</p>
+
+      <div class="pattern-cards stagger-children">
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">&#9881;</div>
+          <div class="pattern-title">Layout Annotations</div>
+          <p class="pattern-desc">TTGIR adds <code>#triton_gpu.blocked</code> layout attributes to tensors, describing how data is distributed across <span class="term" data-definition="A group of 32 GPU threads that execute in lockstep (on NVIDIA GPUs). The warp is the fundamental unit of parallelism. Triton layouts describe how tensor data is distributed across warps.">warps</span>. TTIR has no concept of this.</p>
+        </div>
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-info-light);">&#9654;</div>
+          <div class="pattern-title">Pipelining</div>
+          <p class="pattern-desc"><span class="term" data-definition="A compiler technique that overlaps memory loads with computation. While the GPU is computing on one tile, it pre-fetches the next tile. This hides memory latency.">Software pipelining</span> (prefetching data while computing) is inserted at the TTGIR stage. This is the main source of Triton&apos;s performance advantage.</p>
+        </div>
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-success-light);">&#9632;</div>
+          <div class="pattern-title">Shared Memory</div>
+          <p class="pattern-desc">Where to allocate data in GPU <span class="term" data-definition="Static RAM: fast, on-chip memory on the GPU. Called shared memory in CUDA. Much faster than HBM but very limited in size (e.g., 48&ndash;228 KB per streaming multiprocessor).">SRAM</span> vs <span class="term" data-definition="High Bandwidth Memory: the large GPU DRAM (e.g., the 80GB on an A100). Fast bandwidth (2 TB/s) but much slower latency than SRAM.">HBM</span> is decided at TTGIR. The <code>AccelerateMatmul.cpp</code> pass promotes operands to use tensor cores.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 4: Backend abstraction -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The backend abstraction &mdash; why Triton supports AMD and NVIDIA</h3>
+      <p>The key is a single abstract method that every hardware backend must implement. NVIDIA fills in one version; AMD fills in another.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">backends/compiler.py</span>
+<span class="code-line"><span class="code-tag">@abstractmethod</span></span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">add_stages</span>(<span class="code-property">self</span>, stages: <span class="code-function">dict</span>, options: <span class="code-function">object</span>) <span class="code-operator">-></span> <span class="code-keyword">None</span>:</span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-string">Populates `stages` dictionary with entries of the form:</span></span>
+<span class="code-line">    <span class="code-string">ir_name [str] => Function[(src: str, metadata: dict)</span></span>
+<span class="code-line">    <span class="code-string">                            -> str|bytes]</span></span>
+<span class="code-line">    <span class="code-string">Stages will be run sequentially (in insertion order)</span></span>
+<span class="code-line">    <span class="code-string">and can communicate using `metadata`.</span></span>
+<span class="code-line">    <span class="code-string">All stages return str, except the last which</span></span>
+<span class="code-line">    <span class="code-string">returns bytes for execution by the launcher.</span></span>
+<span class="code-line">    <span class="code-string">"""</span></span>
+<span class="code-line">    <span class="code-keyword">raise</span> <span class="code-function">NotImplementedError</span></span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>@abstractmethod:</strong> Every hardware backend MUST implement this method &mdash; it is a contract.</div>
+            <div class="tl"><strong>Populates stages dict:</strong> Fill in a dictionary where each key is a stage name (ttir, ttgir, llir, ptx...) and each value is the function that does that transformation.</div>
+            <div class="tl"><strong>str|bytes:</strong> All intermediate stages return text (the IR as a string). Only the last stage &mdash; producing the binary &mdash; returns bytes.</div>
+            <div class="tl"><strong>raise NotImplementedError:</strong> This base class is a blueprint, not an implementation. NVIDIA and AMD each write their own version.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 5: num_stages + quiz -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Interview question: what happens if you pass <code>num_stages=4</code>?</h3>
+
+      <div class="callout callout-info">
+        <span class="callout-icon">&#128161;</span>
+        <div class="callout-content">
+          <span class="callout-title">Hot interview topic</span>
+          <p><code>num_stages</code> in Triton controls <span class="term" data-definition="A compiler technique that overlaps memory loads with computation. While the GPU is computing on one tile, it pre-fetches the next tile. This hides memory latency.">software pipelining</span> &mdash; how many iterations ahead the prefetcher loads data. More stages means more overlap between compute and memory &mdash; but also more register pressure. Triton&apos;s TTGIR pipeline pass reads this value when inserting the software pipeline.</p>
+        </div>
+      </div>
+
+      <div class="quiz-container" id="quiz-module3">
+
+        <!-- Q1 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="TTIR is the bridge from Python &mdash; it represents your operations but knows nothing about how data is laid out on the GPU. TTGIR is where the GPU-specific magic happens: warp layouts, shared memory decisions, software pipelining."
+             data-explanation-wrong="Syntax has nothing to do with it &mdash; both are MLIR-based IRs. And TTGIR does not compile directly to anything &mdash; it still goes through LLIR and PTX.">
+          <p class="quiz-question">An interviewer asks: what is the difference between TTIR and TTGIR? The best answer is&hellip;</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR uses Python syntax; TTGIR uses C++ syntax
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR is hardware-agnostic; TTGIR adds GPU layout, shared memory, and pipelining annotations
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              TTIR compiles to PTX; TTGIR compiles to cubin
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q2 -->
+        <div class="quiz-question-block"
+             data-correct="option-a"
+             data-explanation-right="Setting TRITON_DUMP_IR=1 lets you inspect each stage. The .ttir file shows your ops before GPU layout; .ttgir shows after pipelining; .ptx shows the assembly. This is how performance engineers diagnose why a kernel is slow."
+             data-explanation-wrong="Disk is much slower than memory. The real reason is debuggability &mdash; Triton stores IRs as artifacts so you can audit what the compiler produced.">
+          <p class="quiz-question">Why does Triton need to save each IR stage to disk (not just the final cubin)?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              So engineers can inspect intermediate representations for debugging and performance analysis
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Because disk storage is faster than memory for large programs
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              CUDA requires all intermediate formats before loading a cubin
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div>
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module3')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module3')">Reset</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+<section class="module" id="module-4" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+
+    <header class="module-header animate-in">
+      <span class="module-number">04</span>
+      <h2 class="module-title">JIT Caching &amp; Specialization</h2>
+      <p class="module-subtitle">How Triton avoids recompiling your kernel every time you call it.</p>
+    </header>
+
+    <!-- ── SCREEN 1: What is specialization? ─────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What is specialization?</h3>
+
+      <p>
+        Think of Triton like a <strong>master key cutter</strong>. A locksmith does not recut a key every time you want to enter your house — they cut it once, you keep a copy. But if you change the lock (different pointer alignment, different tensor size class), they need to cut a new key.
+        Triton's <span class="term" data-definition="A compiled version of a kernel optimized for one specific combination of argument types, pointer alignments, and constant values. Like a custom-cut key for a specific lock.">specialization</span> system works the same way: one compiled kernel per distinct <em>lock profile</em>.
+      </p>
+
+      <p>
+        Triton compiles a <strong>different binary</strong> for each distinct combination of four axes:
+      </p>
+
+      <div class="badge-list stagger-children">
+        <div class="badge-item animate-in">
+          <span class="badge-code">pointer alignment</span>
+          <span class="badge-desc">
+            <strong>"D" (divisible by 16) vs "" (unknown).</strong>
+            <span class="term" data-definition="Whether a memory pointer is divisible by 16 bytes. Aligned pointers unlock vectorized load/store instructions (128-bit loads instead of 32-bit), significantly improving bandwidth.">Aligned pointers</span> unlock vectorized memory instructions — 128-bit loads instead of 32-bit ones.
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">dtype</span>
+          <span class="badge-desc">
+            <strong>float16, float32, int32, etc.</strong>
+            Different dtypes may use entirely different hardware instructions (e.g., fp16 tensor cores vs fp32 CUDA cores).
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">constexpr values</span>
+          <span class="badge-desc">
+            <strong>Block sizes, loop unroll factors.</strong>
+            BLOCK_SIZE=128 and BLOCK_SIZE=256 produce entirely different loop structures — they cannot share a compiled binary.
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">GPU target</span>
+          <span class="badge-desc">
+            <strong>sm_80 (A100), sm_90 (H100), AMD MI300X.</strong>
+            Different compute capabilities expose different instruction sets, so each target gets its own cubin.
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 2: The cache key ───────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The cache key — what actually gets hashed</h3>
+
+      <p>
+        Before Triton can look up a compiled kernel, it needs a stable fingerprint of your kernel source code and all its dependencies. Here is the exact property from <code>python/triton/runtime/jit.py</code> that computes it:
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">@property</span></span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">cache_key</span>(<span class="code-property">self</span>) <span class="code-operator">-&gt;</span> <span class="code-function">str</span>:</span>
+<span class="code-line">    <span class="code-keyword">with</span> <span class="code-property">self</span>._hash_lock:</span>
+<span class="code-line">        <span class="code-keyword">if</span> <span class="code-property">self</span>.hash <span class="code-keyword">is not</span> <span class="code-keyword">None</span>:</span>
+<span class="code-line">            <span class="code-keyword">return</span> <span class="code-property">self</span>.hash</span>
+<span class="code-line">        <span class="code-property">self</span>.hash <span class="code-operator">=</span> <span class="code-string">f"recursion:{self._fn_name}"</span></span>
+<span class="code-line">        dependencies_finder <span class="code-operator">=</span> <span class="code-function">DependenciesFinder</span>(</span>
+<span class="code-line">            name<span class="code-operator">=</span><span class="code-property">self</span>._fn_name,</span>
+<span class="code-line">            globals<span class="code-operator">=</span><span class="code-property">self</span>._globals,</span>
+<span class="code-line">            nonlocals<span class="code-operator">=</span><span class="code-property">self</span>._nonlocals,</span>
+<span class="code-line">            src<span class="code-operator">=</span><span class="code-property">self</span>.src)</span>
+<span class="code-line">        dependencies_finder.visit(<span class="code-property">self</span>.parse())</span>
+<span class="code-line">        <span class="code-property">self</span>.hash <span class="code-operator">=</span> (dependencies_finder.ret</span>
+<span class="code-line">                    <span class="code-operator">+</span> <span class="code-function">str</span>(<span class="code-property">self</span>.starting_line_number))</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>@property</strong> — This is a computed attribute — calling <code>.cache_key</code> runs this code.</div>
+            <div class="tl"><strong>if self.hash is not None</strong> — Return the cached hash if we already computed it — avoid redundant work.</div>
+            <div class="tl"><strong>self.hash = "recursion:..."</strong> — Set a placeholder to prevent infinite loops if the kernel calls itself.</div>
+            <div class="tl"><strong>DependenciesFinder(...)</strong> — Walk the kernel source code and all its dependencies to build a fingerprint.</div>
+            <div class="tl"><strong>dependencies_finder.ret + starting_line_number</strong> — The final hash = fingerprint of source code + line number. Line number matters because two different kernels in the same file should not share a cache entry.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 3: The two-level cache ─────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The two-level cache</h3>
+
+      <p>
+        Triton uses <strong>two separate caches</strong> to avoid recompilation. Step through the flow to see what happens on each call.
+      </p>
+
+      <div class="flow-animation animate-in" data-steps='[
+        {"highlight":"flow-actor-1-m4","label":"Kernel called with specific arguments"},
+        {"highlight":"flow-actor-2-m4","label":"Level 1: In-memory dict lookup by specialization key. Hit = instantaneous.","packet":true,"from":"actor-1-m4","to":"actor-2-m4"},
+        {"highlight":"flow-actor-3-m4","label":"Level 2: Disk cache lookup by SHA-256 hash. Hit = load binary, skip compilation.","packet":true,"from":"actor-2-m4","to":"actor-3-m4"},
+        {"highlight":"flow-actor-4-m4","label":"Full compilation: runs all 5 IR stages. Slow (seconds). Result saved to both caches.","packet":true,"from":"actor-3-m4","to":"actor-4-m4"},
+        {"highlight":"flow-actor-2-m4","label":"Compiled kernel stored in memory. Next call returns immediately.","packet":true,"from":"actor-4-m4","to":"actor-2-m4"}
+      ]'>
+        <div class="flow-actors">
+          <div class="flow-actor" id="flow-actor-1-m4">
+            <div class="flow-actor-icon">🐍</div>
+            <span>Your Call</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-2-m4">
+            <div class="flow-actor-icon">⚡</div>
+            <span><span class="term" data-definition="A Python dictionary (defaultdict) keyed by specialization that stores compiled JITFunction objects. Lives in the Python process, gone on restart.">In-Memory Cache</span></span>
+          </div>
+          <div class="flow-actor" id="flow-actor-3-m4">
+            <div class="flow-actor-icon">💾</div>
+            <span>Disk Cache</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-4-m4">
+            <div class="flow-actor-icon">⚙️</div>
+            <span>Compiler</span>
+          </div>
+        </div>
+        <div class="flow-packet"></div>
+        <div class="flow-step-label">Click "Next Step" to begin</div>
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 4: warmup() ────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The <code>warmup()</code> method — pre-compiling before inference</h3>
+
+      <p>
+        In production, you never want the <em>first real request</em> to trigger compilation. The <span class="term" data-definition="Pre-compiling a kernel before you actually need it, so the first real call is fast. Standard practice in production ML inference.">warmup</span> method lets you pay the compilation cost during model initialization instead.
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">warmup</span>(<span class="code-property">self</span>, <span class="code-operator">*</span>args,</span>
+<span class="code-line">          grid, <span class="code-operator">**</span>kwargs):</span>
+<span class="code-line">    <span class="code-keyword">return</span> <span class="code-property">self</span>.<span class="code-function">run</span>(</span>
+<span class="code-line">        grid<span class="code-operator">=</span>grid,</span>
+<span class="code-line">        warmup<span class="code-operator">=</span><span class="code-keyword">True</span>,</span>
+<span class="code-line">        <span class="code-operator">*</span><span class="code-function">map</span>(<span class="code-function">MockTensor</span>.wrap_dtype,</span>
+<span class="code-line">             args),</span>
+<span class="code-line">        <span class="code-operator">**</span>kwargs)</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>warmup(self, *args, grid, **kwargs)</strong> — Call this BEFORE your main loop to pre-compile the kernel.</div>
+            <div class="tl"><strong>warmup=True</strong> — This flag tells <code>run()</code> to compile but NOT actually launch on the GPU. Just populate the cache.</div>
+            <div class="tl"><strong>*map(MockTensor.wrap_dtype, args)</strong> — Replace real tensors with <span class="term" data-definition="A fake tensor used during warmup that carries dtype and alignment information but holds no actual data. Lets Triton compile without needing real input.">MockTensor</span> objects that have the same dtype and alignment. No real data is needed to compile.</div>
+            <div class="tl"><strong>The result</strong> — After warmup, the first real call hits the in-memory cache and returns with zero compilation overhead.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Production tip</span>
+          <p>Call <code>kernel.warmup()</code> during model initialization, not during the first forward pass. Otherwise your first inference batch takes seconds instead of milliseconds while the kernel compiles.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 5: Quiz ────────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Quiz: JIT caching scenarios</h3>
+
+      <div class="quiz-container animate-in" id="quiz-module4">
+
+        <!-- Q1 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="Each dtype is a separate specialization. The in-memory cache key includes dtype, so float16 and float32 produce different keys and each triggers its own compilation. This is why production systems warmup all expected dtypes at startup."
+             data-explanation-wrong="Triton does NOT cast at runtime — it generates different machine code for different dtypes (e.g., using fp16 tensor core instructions vs fp32 instructions). And dtypes are always part of the specialization.">
+          <div class="scenario-block">
+            <div class="scenario-context">
+              <span class="scenario-label">Scenario</span>
+              <p>You have a Triton kernel for matrix multiplication. You run it with float16 tensors, then immediately run it again with float32 tensors of the same shape. How many compilations happen?</p>
+            </div>
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Zero — Triton caches the entire kernel regardless of dtype
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Two — one per dtype, since float16 and float32 are different specializations
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              One — Triton compiles once and casts at runtime
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q2 -->
+        <div class="quiz-question-block"
+             data-correct="option-a"
+             data-explanation-right="The in-memory dict cache lives in the Python process and dies with it. But the disk cache (FileCacheManager) persists. On restart, the first call misses the in-memory cache, but finds the cubin on disk and loads it without recompiling. That is why Triton feels fast after the first run."
+             data-explanation-wrong="The in-memory cache does not survive a process restart. But the disk cache does — that is the whole point of FileCacheManager.">
+          <div class="scenario-block">
+            <div class="scenario-context">
+              <span class="scenario-label">Scenario</span>
+              <p>You restart your Python process. Your Triton kernel ran 1000 times yesterday. How many compilations happen on the first call today?</p>
+            </div>
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              One compilation — the in-memory cache is empty after restart, but the disk cache has the cubin
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Zero — Triton kernels persist across processes
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              1000 compilations — one per previous call
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q3 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="Parameters in do_not_specialize are passed as runtime values to the kernel, not baked into the specialization. This reduces the number of compiled variants — useful for scalar arguments that vary often but where one compiled version works for all values."
+             data-explanation-wrong="do_not_specialize does not disable caching — it just reduces the number of distinct specializations. The kernel still gets cached, just with fewer cache buckets.">
+          <p class="quiz-question">What does <code><span class="term" data-definition="A parameter to @triton.jit that prevents certain arguments from being baked into the specialization key, reducing compiled variants.">do_not_specialize</span></code> do when passed to <code>@triton.jit</code>?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Prevents the kernel from running on the specified arguments
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Marks certain parameters as non-specializing — their runtime values do not affect the cache key
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Disables caching for the entire kernel
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div>
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module4')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module4')">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── GLOSSARY ──────────────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Key Terms</h3>
+      <div class="badge-list stagger-children">
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A compiled version of a kernel optimized for one specific combination of argument types, pointer alignments, and constant values. Like a custom-cut key for a specific lock.">specialization</span></span>
+          <span class="badge-desc">A compiled binary tuned to one exact combination of dtypes, pointer alignments, and constexpr values.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="Pre-compiling a kernel before you actually need it, so the first real call is fast. Standard practice in production ML inference.">warmup</span></span>
+          <span class="badge-desc">Pre-compile the kernel before inference so the first real call hits the cache immediately.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A parameter to @triton.jit that prevents certain arguments from being baked into the specialization key, reducing compiled variants.">do_not_specialize</span></span>
+          <span class="badge-desc">Opt certain arguments out of the specialization key to reduce the number of compiled variants.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="Whether a memory pointer is divisible by 16 bytes. Aligned pointers unlock vectorized load/store instructions (128-bit loads instead of 32-bit), significantly improving bandwidth.">pointer alignment</span></span>
+          <span class="badge-desc">Divisibility by 16 bytes — aligned pointers unlock 128-bit vectorized loads and stores.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A Python dictionary (defaultdict) keyed by specialization that stores compiled JITFunction objects. Lives in the Python process, gone on restart.">in-memory cache</span></span>
+          <span class="badge-desc">Per-process Python dict of compiled JITFunction objects — instantaneous lookup, lost on restart.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A fake tensor used during warmup that carries dtype and alignment information but holds no actual data. Lets Triton compile without needing real input.">MockTensor</span></span>
+          <span class="badge-desc">Dtype-and-alignment stub used during warmup so Triton can compile without real input data.</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+<section class="module" id="module-5" style="background: var(--color-bg)">
+  <div class="module-content">
+
+    <!-- Header -->
+    <header class="module-header animate-in">
+      <span class="module-number">05</span>
+      <h1 class="module-title">The Interview Gauntlet</h1>
+      <p class="module-subtitle">Real questions, real answers. Everything you need to pass a Triton technical interview.</p>
+    </header>
+
+    <!-- Screen 1: The 5 most common Triton interview topics -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The 5 most common Triton interview topics</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        Triton interview questions test three things: understanding of the compilation pipeline, GPU memory hierarchy intuition, and performance reasoning. This module fires all three.
+      </p>
+
+      <div class="pattern-cards stagger-children">
+
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">🔗</div>
+          <div class="pattern-title">Compilation Pipeline</div>
+          <p class="pattern-desc">Explain TTIR &#x2192; TTGIR &#x2192; LLIR &#x2192; PTX &#x2192; cubin. What each stage adds. Why 5 stages?</p>
+        </div>
+
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">&#x26A1;</div>
+          <div class="pattern-title">JIT &amp; Caching</div>
+          <p class="pattern-desc">How the cache key is built. What triggers recompilation. What warmup() does.</p>
+        </div>
+
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">🧩</div>
+          <div class="pattern-title">Tile-Based Programming</div>
+          <p class="pattern-desc">Why Triton uses blocks/tiles, not individual elements. BLOCK_SIZE tradeoffs.</p>
+        </div>
+
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">🧠</div>
+          <div class="pattern-title">GPU Memory Hierarchy</div>
+          <p class="pattern-desc">SRAM vs HBM. Why shared memory matters. Register spilling.</p>
+        </div>
+
+        <div class="pattern-card animate-in">
+          <div class="pattern-icon" style="background: var(--color-accent-light);">🔧</div>
+          <div class="pattern-title">Autotuning</div>
+          <p class="pattern-desc">How triton.autotune works. What it benchmarks. When to use vs avoid it.</p>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Screen 2: Spot the bug -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Spot the bug — a real interview challenge</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        Click the line you think contains the bug. This exact pattern appears in Triton interviews.
+      </p>
+
+      <div class="bug-challenge">
+        <h3>Find the bug in this kernel</h3>
+        <div class="bug-code">
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">1</span>
+            <code><span class="code-keyword">@triton</span><span class="code-operator">.</span><span class="code-function">jit</span></code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, true)"
+               data-explanation="BLOCK_SIZE must be declared as <code>BLOCK_SIZE: tl.constexpr</code> so Triton knows to bake it into the compiled binary. Without constexpr, Triton cannot use it as a tensor dimension (<code>tl.arange(0, BLOCK_SIZE)</code> requires a compile-time constant). This would cause a compilation error at runtime.">
+            <span class="line-num">2</span>
+            <code><span class="code-keyword">def</span> <span class="code-function">add_kernel</span>(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE):</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">3</span>
+            <code>    pid <span class="code-operator">=</span> <span class="code-function">tl.program_id</span>(axis<span class="code-operator">=</span><span class="code-number">0</span>)</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">4</span>
+            <code>    block_start <span class="code-operator">=</span> pid <span class="code-operator">*</span> BLOCK_SIZE</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">5</span>
+            <code>    offsets <span class="code-operator">=</span> block_start <span class="code-operator">+</span> <span class="code-function">tl.arange</span>(<span class="code-number">0</span>, BLOCK_SIZE)</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">6</span>
+            <code>    mask <span class="code-operator">=</span> offsets <span class="code-operator">&lt;</span> n_elements</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">7</span>
+            <code>    x <span class="code-operator">=</span> <span class="code-function">tl.load</span>(x_ptr <span class="code-operator">+</span> offsets, mask<span class="code-operator">=</span>mask)</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">8</span>
+            <code>    y <span class="code-operator">=</span> <span class="code-function">tl.load</span>(y_ptr <span class="code-operator">+</span> offsets, mask<span class="code-operator">=</span>mask)</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">9</span>
+            <code>    output <span class="code-operator">=</span> x <span class="code-operator">+</span> y</code>
+          </div>
+
+          <div class="bug-line" onclick="checkBugLine(this, false)"
+               data-hint="Not this one — look for a parameter declaration issue.">
+            <span class="line-num">10</span>
+            <code>    <span class="code-function">tl.store</span>(output_ptr <span class="code-operator">+</span> offsets, output, mask<span class="code-operator">=</span>mask)</code>
+          </div>
+
+        </div>
+        <div class="bug-feedback"></div>
+      </div>
+    </div>
+
+    <!-- Screen 3: Tile-based programming deep dive -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Deep dive: tile-based programming</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        The conceptual heart of Triton. Step through how a matrix multiply is tiled across SRAM and HBM.
+      </p>
+
+      <div class="flow-animation"
+           id="flow-matmul"
+           data-steps='[
+             {"highlight":"flow-actor-m5-1","label":"Matrix A lives in HBM. Too big to fit in SRAM all at once."},
+             {"highlight":"flow-actor-m5-3","label":"Tile Loader fetches a BLOCK_SIZE x BLOCK_SIZE tile of A into SRAM.","packet":true,"from":"actor-m5-1","to":"actor-m5-3"},
+             {"highlight":"flow-actor-m5-2","label":"Simultaneously: tile of B is also loaded into SRAM.","packet":true,"from":"actor-m5-2","to":"actor-m5-3"},
+             {"highlight":"flow-actor-m5-4","label":"Tensor Core computes tile-level dot product entirely in SRAM. No HBM access.","packet":true,"from":"actor-m5-3","to":"actor-m5-4"},
+             {"highlight":"flow-actor-m5-5","label":"Partial result accumulated. Loop repeats: fetch next tiles, accumulate.","packet":true,"from":"actor-m5-4","to":"actor-m5-5"},
+             {"highlight":"flow-actor-m5-5","label":"Final result written back to HBM once. This is the key: minimize HBM roundtrips."}
+           ]'>
+
+        <div class="flow-actors">
+          <div class="flow-actor" id="flow-actor-m5-1">
+            <div class="flow-actor-icon" style="border-color: var(--color-actor-1); color: var(--color-actor-1);">&#x1F4CA;</div>
+            <span>Matrix A</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-m5-2">
+            <div class="flow-actor-icon" style="border-color: var(--color-actor-2); color: var(--color-actor-2);">&#x1F4CA;</div>
+            <span>Matrix B</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-m5-3">
+            <div class="flow-actor-icon" style="border-color: var(--color-actor-3); color: var(--color-actor-3);">🧩</div>
+            <span>Tile Loader</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-m5-4">
+            <div class="flow-actor-icon" style="border-color: var(--color-actor-4); color: var(--color-actor-4);">&#x26A1;</div>
+            <span>Tensor Core</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-m5-5">
+            <div class="flow-actor-icon" style="border-color: var(--color-actor-5); color: var(--color-actor-5);">&#x1F4CB;</div>
+            <span>Output C</span>
+          </div>
+        </div>
+
+        <div class="flow-packet"></div>
+        <div class="flow-step-label">Click "Next Step" to begin</div>
+
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress"></span>
+        </div>
+      </div>
+
+      <div class="callout callout-accent animate-in">
+        <span class="callout-icon">&#x1F4A1;</span>
+        <div class="callout-content">
+          <p>The entire reason Triton exists as a language is to make this tile-loading loop easy to write correctly. CUDA makes you manage every pointer, every shared memory allocation manually. Triton handles all of that.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 4: The autotuner -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The autotuner — how Triton picks BLOCK_SIZE</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        From <code style="font-family: var(--font-mono); font-size: var(--text-sm); background: var(--color-bg-warm); padding: 2px 6px; border-radius: 4px;">python/triton/runtime/autotuner.py</code>: here is what actually happens when autotuning runs.
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">autotuner.py</span>
+<span class="code-keyword">def</span> <span class="code-function">run</span>(<span class="code-keyword">self</span>, <span class="code-operator">*</span>args, <span class="code-operator">**</span>kwargs):
+    <span class="code-keyword">self</span>.nargs <span class="code-operator">=</span> <span class="code-function">dict</span>(<span class="code-function">zip</span>(<span class="code-keyword">self</span>.arg_names, args))
+    <span class="code-keyword">if</span> <span class="code-function">len</span>(<span class="code-keyword">self</span>.configs) <span class="code-operator">&gt;</span> <span class="code-number">1</span>:
+        all_args <span class="code-operator">=</span> {<span class="code-operator">**</span><span class="code-keyword">self</span>.nargs, <span class="code-operator">**</span>kwargs}
+        pruned_configs <span class="code-operator">=</span> <span class="code-keyword">self</span>.<span class="code-function">prune_configs</span>(kwargs)
+        timings <span class="code-operator">=</span> {config: <span class="code-keyword">self</span>.<span class="code-function">_bench</span>(<span class="code-operator">*</span>args, config<span class="code-operator">=</span>config, <span class="code-operator">**</span>kwargs)
+                   <span class="code-keyword">for</span> config <span class="code-keyword">in</span> pruned_configs}
+        <span class="code-keyword">self</span>.cache[key] <span class="code-operator">=</span> builtins.<span class="code-function">min</span>(timings, key<span class="code-operator">=</span>timings.get)
+    config <span class="code-operator">=</span> <span class="code-keyword">self</span>.configs[<span class="code-number">0</span>]
+    <span class="code-keyword">self</span>.best_config <span class="code-operator">=</span> config
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong style="font-family: var(--font-mono); font-size: var(--text-xs);">if len(self.configs) &gt; 1</strong><br>Only benchmark if there are multiple configs to compare — skip overhead if you only have one.</div>
+            <div class="tl"><strong style="font-family: var(--font-mono); font-size: var(--text-xs);">pruned_configs = self.prune_configs(kwargs)</strong><br>Optional early pruning: you can provide a function to eliminate obviously bad configs before benchmarking them all.</div>
+            <div class="tl"><strong style="font-family: var(--font-mono); font-size: var(--text-xs);">timings = {config: self._bench(...)}</strong><br>Run the kernel with each config and measure wall-clock time. This is real hardware benchmarking, not estimation.</div>
+            <div class="tl"><strong style="font-family: var(--font-mono); font-size: var(--text-xs);">self.cache[key] = builtins.min(timings...)</strong><br>Store the fastest config for this input shape. Next call with the same shape skips benchmarking entirely.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-warning animate-in">
+        <span class="callout-icon">&#x26A0;&#xFE0F;</span>
+        <div class="callout-content">
+          <span class="callout-title">Performance trap</span>
+          <p><strong>triton.autotune</strong> runs benchmarking on the first call with each new input shape. If you have hundreds of unique tensor shapes, you pay compilation + benchmarking cost each time. In production, pre-warm all expected shapes.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 5: 10 interview Q&As -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">10 interview questions — and how to answer them</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        These cover every layer of the Triton stack. Study the answers, not just the questions.
+      </p>
+
+      <div style="background: var(--color-surface); border-radius: var(--radius-md); padding: var(--space-6); box-shadow: var(--shadow-md); margin: var(--space-8) 0;">
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What is the difference between TTIR and TTGIR?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: TTIR is hardware-agnostic — it represents your kernel's logic but knows nothing about GPU layout. TTGIR adds GPU-specific information: how tensors are blocked across warps, where shared memory is used, and software pipelining annotations. The transition from TTIR to TTGIR is where most performance-critical decisions are made.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What triggers recompilation in Triton?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: Any change to the cache key: (1) modified kernel source code or its dependencies, (2) different argument dtypes or pointer alignments, (3) different constexpr values, (4) different hardware target. The cache key is a SHA-256 hash of source fingerprint + specialization parameters.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What does <span class="term" data-definition="A Triton type annotation that marks a kernel parameter as a compile-time constant. Required for tensor dimensions so the compiler can generate fixed-size loop bounds and tensor allocations.">tl.constexpr</span> do and why is it required for block sizes?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: tl.constexpr marks a parameter as a compile-time constant. Block sizes must be constexpr because Triton needs to know tensor dimensions at compile time to generate correct code — <span class="term" data-definition="Creates a 1D tensor of consecutive integers [start, end). The size must be a constexpr known at compile time.">tl.arange</span>(0, BLOCK_SIZE) requires BLOCK_SIZE to be a compile-time value so the compiler can size the tensor.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: Explain Triton's memory hierarchy. What is SRAM and why does it matter?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: GPU SRAM (shared memory) is on-chip, fast (~19 TB/s on H100), but tiny (~228 KB per SM on H100). HBM is the large GPU DRAM (~3.35 TB/s on H100). Triton's tile-based model keeps computation in SRAM as long as possible, minimizing expensive HBM roundtrips. This is the core performance model.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What is a warp and how does it relate to Triton's programming model?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: A warp is 32 CUDA threads that execute in lockstep on NVIDIA GPUs. Triton abstracts over warps — you write block-level code and Triton assigns blocks to warps automatically. The num_warps parameter controls how many warps cooperate on one program block.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What does <code style="font-family: var(--font-mono); font-size: var(--text-sm); background: var(--color-bg-warm); padding: 2px 5px; border-radius: 3px;">num_stages</code> do in triton.autotune configs?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: num_stages controls software pipelining depth — how many iterations ahead the compiler prefetches data. Higher values overlap more memory loads with computation, hiding HBM latency. But more stages require more registers, risking <span class="term" data-definition="When a GPU thread uses more registers than available, the excess is spilled to slower memory (local memory / L2 cache). This significantly degrades performance.">register spilling</span>. Typical values: 2-5.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: How does <span class="term" data-definition="A decorator that automatically benchmarks multiple kernel configurations and selects the fastest for each input shape.">triton.autotune</span> select the best configuration?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: It runs the kernel with each candidate config on real hardware and measures wall-clock time. It optionally supports early pruning (eliminating configs that a performance model predicts will be slow) via prune_configs_by. Results are cached by input shape so benchmarking only happens once per shape.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What happens if you change a global variable that a Triton kernel uses?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: DependenciesFinder tracks global variables accessed by the kernel. If you change a global after compilation, Triton raises a RuntimeError: "Global variable X has changed since we compiled this kernel." This prevents silent correctness bugs from stale compiled code.</p>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--color-border-light); padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: What is the difference between warmup() and the first real call?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: warmup() compiles the kernel (populating the cache) but does NOT launch it on the GPU. It uses MockTensors with the right dtypes and alignments to drive specialization without needing real data. The first real call after warmup hits the cache immediately and executes at full speed.</p>
+        </div>
+
+        <div style="padding: var(--space-4) 0;">
+          <p style="font-weight: 700; font-family: var(--font-display); margin-bottom: var(--space-2);">Q: Triton supports AMD GPUs. How? What changes between NVIDIA and AMD backends?</p>
+          <p style="color: var(--color-text-secondary); font-size: var(--text-sm);">A: Each hardware vendor implements BaseBackend.add_stages() with their own compilation stages. For AMD, the pipeline produces AMDGCN code (AMD's GPU assembly) instead of PTX/cubin. The Python kernel code and TTIR/TTGIR stages are identical — the divergence happens at the LLIR to native code stage.</p>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Screen 6: Final quiz -->
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Final quiz — integration scenarios</h2>
+      <p style="color: var(--color-text-secondary); margin-bottom: var(--space-6);">
+        These questions combine multiple concepts. Think through the full system before answering.
+      </p>
+
+      <div class="quiz-container" id="quiz-module5">
+
+        <!-- Q1 -->
+        <div class="quiz-question-block scenario-block"
+             data-correct="option-b"
+             data-explanation-right="The 8-second delay is JIT compilation. Triton compiles the kernel on first call if not cached. The fix is warmup() — compile during model load, not during the first forward pass. This is standard practice for production Triton deployments."
+             data-explanation-wrong="PyTorch validation adds microseconds, not 8 seconds. CUDA device init also adds only milliseconds. The 8-second delay is unmistakably JIT compilation — the pipeline from Python AST to cubin takes 2-10 seconds depending on kernel complexity.">
+          <div class="scenario-context">
+            <span class="scenario-label">Scenario 1</span>
+            <p style="margin: 0; font-size: var(--text-sm);">You write a Triton matmul kernel. In production, you observe that the first batch takes 8 seconds, subsequent batches take 2ms. What is happening and how do you fix it?</p>
+          </div>
+          <p class="quiz-question">Select the best explanation and fix:</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              The first batch is slower because PyTorch runs extra validation on new inputs
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              The first batch triggers JIT compilation. Fix: call kernel.warmup() with representative input shapes during model initialization.
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              CUDA initializes the device on first use; subsequent calls reuse the warm GPU
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q2 -->
+        <div class="quiz-question-block scenario-block"
+             data-correct="option-b"
+             data-explanation-right="With 1024 unique batch sizes, Triton compiles 1024 specializations. Each compilation takes seconds and uses memory. The solution: use do_not_specialize for the batch size dimension, or bucket inputs into a few canonical sizes (1, 16, 64, 256, 1024) and pad."
+             data-explanation-wrong="HBM fragmentation is a hardware concern independent of Triton. GC does not collect compiled kernels — they are stored in a Python defaultdict that maintains strong references.">
+          <div class="scenario-context">
+            <span class="scenario-label">Scenario 2</span>
+            <p style="margin: 0; font-size: var(--text-sm);">You have a Triton kernel that processes tensors of many different shapes (batch sizes from 1 to 1024, not just powers of 2). Performance degrades over time as the process runs. Why?</p>
+          </div>
+          <p class="quiz-question">Select the correct diagnosis:</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              The kernel is hitting memory fragmentation in HBM
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Each new shape triggers a new specialization and compilation, filling memory and adding overhead
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Python garbage collection is collecting kernel binaries
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div>
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module5')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module5')">Reset</button>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Glossary tooltips (additional terms referenced inline above; remaining terms here) -->
+    <div aria-hidden="true" style="display: none;">
+      <!-- tl.program_id and tl.load/tl.store are used as inline terms below; defined here for completeness -->
+      <span class="term" data-definition="Returns the ID of the current program block (analogous to blockIdx in CUDA). Used to compute which tile of the input this kernel instance should process." id="gloss-program-id"></span>
+      <span class="term" data-definition="Loads values from a pointer (memory address) into a Triton tensor. Supports masking to handle boundary conditions safely." id="gloss-tl-load"></span>
+      <span class="term" data-definition="Stores a Triton tensor to memory. The reverse of tl.load." id="gloss-tl-store"></span>
+    </div>
+
+  </div>
+</section>
+  </main>
+
+</body>
+</html>

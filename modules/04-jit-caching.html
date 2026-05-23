@@ -1,0 +1,301 @@
+<section class="module" id="module-4" style="background: var(--color-bg-warm)">
+  <div class="module-content">
+
+    <header class="module-header animate-in">
+      <span class="module-number">04</span>
+      <h2 class="module-title">JIT Caching &amp; Specialization</h2>
+      <p class="module-subtitle">How Triton avoids recompiling your kernel every time you call it.</p>
+    </header>
+
+    <!-- ── SCREEN 1: What is specialization? ─────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">What is specialization?</h3>
+
+      <p>
+        Think of Triton like a <strong>master key cutter</strong>. A locksmith does not recut a key every time you want to enter your house — they cut it once, you keep a copy. But if you change the lock (different pointer alignment, different tensor size class), they need to cut a new key.
+        Triton's <span class="term" data-definition="A compiled version of a kernel optimized for one specific combination of argument types, pointer alignments, and constant values. Like a custom-cut key for a specific lock.">specialization</span> system works the same way: one compiled kernel per distinct <em>lock profile</em>.
+      </p>
+
+      <p>
+        Triton compiles a <strong>different binary</strong> for each distinct combination of four axes:
+      </p>
+
+      <div class="badge-list stagger-children">
+        <div class="badge-item animate-in">
+          <span class="badge-code">pointer alignment</span>
+          <span class="badge-desc">
+            <strong>"D" (divisible by 16) vs "" (unknown).</strong>
+            <span class="term" data-definition="Whether a memory pointer is divisible by 16 bytes. Aligned pointers unlock vectorized load/store instructions (128-bit loads instead of 32-bit), significantly improving bandwidth.">Aligned pointers</span> unlock vectorized memory instructions — 128-bit loads instead of 32-bit ones.
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">dtype</span>
+          <span class="badge-desc">
+            <strong>float16, float32, int32, etc.</strong>
+            Different dtypes may use entirely different hardware instructions (e.g., fp16 tensor cores vs fp32 CUDA cores).
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">constexpr values</span>
+          <span class="badge-desc">
+            <strong>Block sizes, loop unroll factors.</strong>
+            BLOCK_SIZE=128 and BLOCK_SIZE=256 produce entirely different loop structures — they cannot share a compiled binary.
+          </span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code">GPU target</span>
+          <span class="badge-desc">
+            <strong>sm_80 (A100), sm_90 (H100), AMD MI300X.</strong>
+            Different compute capabilities expose different instruction sets, so each target gets its own cubin.
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 2: The cache key ───────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The cache key — what actually gets hashed</h3>
+
+      <p>
+        Before Triton can look up a compiled kernel, it needs a stable fingerprint of your kernel source code and all its dependencies. Here is the exact property from <code>python/triton/runtime/jit.py</code> that computes it:
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">@property</span></span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">cache_key</span>(<span class="code-property">self</span>) <span class="code-operator">-&gt;</span> <span class="code-function">str</span>:</span>
+<span class="code-line">    <span class="code-keyword">with</span> <span class="code-property">self</span>._hash_lock:</span>
+<span class="code-line">        <span class="code-keyword">if</span> <span class="code-property">self</span>.hash <span class="code-keyword">is not</span> <span class="code-keyword">None</span>:</span>
+<span class="code-line">            <span class="code-keyword">return</span> <span class="code-property">self</span>.hash</span>
+<span class="code-line">        <span class="code-property">self</span>.hash <span class="code-operator">=</span> <span class="code-string">f"recursion:{self._fn_name}"</span></span>
+<span class="code-line">        dependencies_finder <span class="code-operator">=</span> <span class="code-function">DependenciesFinder</span>(</span>
+<span class="code-line">            name<span class="code-operator">=</span><span class="code-property">self</span>._fn_name,</span>
+<span class="code-line">            globals<span class="code-operator">=</span><span class="code-property">self</span>._globals,</span>
+<span class="code-line">            nonlocals<span class="code-operator">=</span><span class="code-property">self</span>._nonlocals,</span>
+<span class="code-line">            src<span class="code-operator">=</span><span class="code-property">self</span>.src)</span>
+<span class="code-line">        dependencies_finder.visit(<span class="code-property">self</span>.parse())</span>
+<span class="code-line">        <span class="code-property">self</span>.hash <span class="code-operator">=</span> (dependencies_finder.ret</span>
+<span class="code-line">                    <span class="code-operator">+</span> <span class="code-function">str</span>(<span class="code-property">self</span>.starting_line_number))</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>@property</strong> — This is a computed attribute — calling <code>.cache_key</code> runs this code.</div>
+            <div class="tl"><strong>if self.hash is not None</strong> — Return the cached hash if we already computed it — avoid redundant work.</div>
+            <div class="tl"><strong>self.hash = "recursion:..."</strong> — Set a placeholder to prevent infinite loops if the kernel calls itself.</div>
+            <div class="tl"><strong>DependenciesFinder(...)</strong> — Walk the kernel source code and all its dependencies to build a fingerprint.</div>
+            <div class="tl"><strong>dependencies_finder.ret + starting_line_number</strong> — The final hash = fingerprint of source code + line number. Line number matters because two different kernels in the same file should not share a cache entry.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 3: The two-level cache ─────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The two-level cache</h3>
+
+      <p>
+        Triton uses <strong>two separate caches</strong> to avoid recompilation. Step through the flow to see what happens on each call.
+      </p>
+
+      <div class="flow-animation animate-in" data-steps='[
+        {"highlight":"flow-actor-1-m4","label":"Kernel called with specific arguments"},
+        {"highlight":"flow-actor-2-m4","label":"Level 1: In-memory dict lookup by specialization key. Hit = instantaneous.","packet":true,"from":"actor-1-m4","to":"actor-2-m4"},
+        {"highlight":"flow-actor-3-m4","label":"Level 2: Disk cache lookup by SHA-256 hash. Hit = load binary, skip compilation.","packet":true,"from":"actor-2-m4","to":"actor-3-m4"},
+        {"highlight":"flow-actor-4-m4","label":"Full compilation: runs all 5 IR stages. Slow (seconds). Result saved to both caches.","packet":true,"from":"actor-3-m4","to":"actor-4-m4"},
+        {"highlight":"flow-actor-2-m4","label":"Compiled kernel stored in memory. Next call returns immediately.","packet":true,"from":"actor-4-m4","to":"actor-2-m4"}
+      ]'>
+        <div class="flow-actors">
+          <div class="flow-actor" id="flow-actor-1-m4">
+            <div class="flow-actor-icon">🐍</div>
+            <span>Your Call</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-2-m4">
+            <div class="flow-actor-icon">⚡</div>
+            <span><span class="term" data-definition="A Python dictionary (defaultdict) keyed by specialization that stores compiled JITFunction objects. Lives in the Python process, gone on restart.">In-Memory Cache</span></span>
+          </div>
+          <div class="flow-actor" id="flow-actor-3-m4">
+            <div class="flow-actor-icon">💾</div>
+            <span>Disk Cache</span>
+          </div>
+          <div class="flow-actor" id="flow-actor-4-m4">
+            <div class="flow-actor-icon">⚙️</div>
+            <span>Compiler</span>
+          </div>
+        </div>
+        <div class="flow-packet"></div>
+        <div class="flow-step-label">Click "Next Step" to begin</div>
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 4: warmup() ────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">The <code>warmup()</code> method — pre-compiling before inference</h3>
+
+      <p>
+        In production, you never want the <em>first real request</em> to trigger compilation. The <span class="term" data-definition="Pre-compiling a kernel before you actually need it, so the first real call is fast. Standard practice in production ML inference.">warmup</span> method lets you pay the compilation cost during model initialization instead.
+      </p>
+
+      <div class="translation-block animate-in">
+        <div class="translation-code">
+          <span class="translation-label">jit.py</span>
+<span class="code-line"><span class="code-keyword">def</span> <span class="code-function">warmup</span>(<span class="code-property">self</span>, <span class="code-operator">*</span>args,</span>
+<span class="code-line">          grid, <span class="code-operator">**</span>kwargs):</span>
+<span class="code-line">    <span class="code-keyword">return</span> <span class="code-property">self</span>.<span class="code-function">run</span>(</span>
+<span class="code-line">        grid<span class="code-operator">=</span>grid,</span>
+<span class="code-line">        warmup<span class="code-operator">=</span><span class="code-keyword">True</span>,</span>
+<span class="code-line">        <span class="code-operator">*</span><span class="code-function">map</span>(<span class="code-function">MockTensor</span>.wrap_dtype,</span>
+<span class="code-line">             args),</span>
+<span class="code-line">        <span class="code-operator">**</span>kwargs)</span>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">Plain English</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>warmup(self, *args, grid, **kwargs)</strong> — Call this BEFORE your main loop to pre-compile the kernel.</div>
+            <div class="tl"><strong>warmup=True</strong> — This flag tells <code>run()</code> to compile but NOT actually launch on the GPU. Just populate the cache.</div>
+            <div class="tl"><strong>*map(MockTensor.wrap_dtype, args)</strong> — Replace real tensors with <span class="term" data-definition="A fake tensor used during warmup that carries dtype and alignment information but holds no actual data. Lets Triton compile without needing real input.">MockTensor</span> objects that have the same dtype and alignment. No real data is needed to compile.</div>
+            <div class="tl"><strong>The result</strong> — After warmup, the first real call hits the in-memory cache and returns with zero compilation overhead.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-info animate-in">
+        <span class="callout-icon">💡</span>
+        <div class="callout-content">
+          <span class="callout-title">Production tip</span>
+          <p>Call <code>kernel.warmup()</code> during model initialization, not during the first forward pass. Otherwise your first inference batch takes seconds instead of milliseconds while the kernel compiles.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN 5: Quiz ────────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Quiz: JIT caching scenarios</h3>
+
+      <div class="quiz-container animate-in" id="quiz-module4">
+
+        <!-- Q1 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="Each dtype is a separate specialization. The in-memory cache key includes dtype, so float16 and float32 produce different keys and each triggers its own compilation. This is why production systems warmup all expected dtypes at startup."
+             data-explanation-wrong="Triton does NOT cast at runtime — it generates different machine code for different dtypes (e.g., using fp16 tensor core instructions vs fp32 instructions). And dtypes are always part of the specialization.">
+          <div class="scenario-block">
+            <div class="scenario-context">
+              <span class="scenario-label">Scenario</span>
+              <p>You have a Triton kernel for matrix multiplication. You run it with float16 tensors, then immediately run it again with float32 tensors of the same shape. How many compilations happen?</p>
+            </div>
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Zero — Triton caches the entire kernel regardless of dtype
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Two — one per dtype, since float16 and float32 are different specializations
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              One — Triton compiles once and casts at runtime
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q2 -->
+        <div class="quiz-question-block"
+             data-correct="option-a"
+             data-explanation-right="The in-memory dict cache lives in the Python process and dies with it. But the disk cache (FileCacheManager) persists. On restart, the first call misses the in-memory cache, but finds the cubin on disk and loads it without recompiling. That is why Triton feels fast after the first run."
+             data-explanation-wrong="The in-memory cache does not survive a process restart. But the disk cache does — that is the whole point of FileCacheManager.">
+          <div class="scenario-block">
+            <div class="scenario-context">
+              <span class="scenario-label">Scenario</span>
+              <p>You restart your Python process. Your Triton kernel ran 1000 times yesterday. How many compilations happen on the first call today?</p>
+            </div>
+          </div>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              One compilation — the in-memory cache is empty after restart, but the disk cache has the cubin
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Zero — Triton kernels persist across processes
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              1000 compilations — one per previous call
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <!-- Q3 -->
+        <div class="quiz-question-block"
+             data-correct="option-b"
+             data-explanation-right="Parameters in do_not_specialize are passed as runtime values to the kernel, not baked into the specialization. This reduces the number of compiled variants — useful for scalar arguments that vary often but where one compiled version works for all values."
+             data-explanation-wrong="do_not_specialize does not disable caching — it just reduces the number of distinct specializations. The kernel still gets cached, just with fewer cache buckets.">
+          <p class="quiz-question">What does <code><span class="term" data-definition="A parameter to @triton.jit that prevents certain arguments from being baked into the specialization key, reducing compiled variants.">do_not_specialize</span></code> do when passed to <code>@triton.jit</code>?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="option-a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Prevents the kernel from running on the specified arguments
+            </button>
+            <button class="quiz-option" data-value="option-b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Marks certain parameters as non-specializing — their runtime values do not affect the cache key
+            </button>
+            <button class="quiz-option" data-value="option-c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              Disables caching for the entire kernel
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div>
+          <button class="quiz-check-btn" onclick="checkQuiz('quiz-module4')">Check Answers</button>
+          <button class="quiz-reset-btn" onclick="resetQuiz('quiz-module4')">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── GLOSSARY ──────────────────────────────────────────── -->
+    <div class="screen animate-in">
+      <h3 class="screen-heading">Key Terms</h3>
+      <div class="badge-list stagger-children">
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A compiled version of a kernel optimized for one specific combination of argument types, pointer alignments, and constant values. Like a custom-cut key for a specific lock.">specialization</span></span>
+          <span class="badge-desc">A compiled binary tuned to one exact combination of dtypes, pointer alignments, and constexpr values.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="Pre-compiling a kernel before you actually need it, so the first real call is fast. Standard practice in production ML inference.">warmup</span></span>
+          <span class="badge-desc">Pre-compile the kernel before inference so the first real call hits the cache immediately.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A parameter to @triton.jit that prevents certain arguments from being baked into the specialization key, reducing compiled variants.">do_not_specialize</span></span>
+          <span class="badge-desc">Opt certain arguments out of the specialization key to reduce the number of compiled variants.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="Whether a memory pointer is divisible by 16 bytes. Aligned pointers unlock vectorized load/store instructions (128-bit loads instead of 32-bit), significantly improving bandwidth.">pointer alignment</span></span>
+          <span class="badge-desc">Divisibility by 16 bytes — aligned pointers unlock 128-bit vectorized loads and stores.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A Python dictionary (defaultdict) keyed by specialization that stores compiled JITFunction objects. Lives in the Python process, gone on restart.">in-memory cache</span></span>
+          <span class="badge-desc">Per-process Python dict of compiled JITFunction objects — instantaneous lookup, lost on restart.</span>
+        </div>
+        <div class="badge-item animate-in">
+          <span class="badge-code"><span class="term" data-definition="A fake tensor used during warmup that carries dtype and alignment information but holds no actual data. Lets Triton compile without needing real input.">MockTensor</span></span>
+          <span class="badge-desc">Dtype-and-alignment stub used during warmup so Triton can compile without real input data.</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
